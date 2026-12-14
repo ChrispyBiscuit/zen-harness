@@ -56,6 +56,19 @@
       "license": "Apache-2.0",
       "license_url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B",
       "recommended_for": "big16"
+    },
+    {
+      "id": "minicpm5-2b",
+      "name": "MiniCPM5 2B",
+      "summary": "Tiny and fast: strong at code, tool calls and short tasks for its size. Not for long agent sessions.",
+      "repo": "openbmb/MiniCPM5-2B-GGUF",
+      "file": "MiniCPM5-2B-Q8_0.gguf",
+      "size": 2679710688,
+      "extras": [],
+      "min_vram_mib": 0,
+      "min_ram_mib": 8000,
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/openbmb/MiniCPM5-2B-GGUF"
     }
   ]
 }

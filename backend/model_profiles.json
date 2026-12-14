@@ -6,6 +6,20 @@
     "ternary-bonsai-2-27b"
   ],
   "profiles": {
+    "minicpm5-2b": {
+      "model_file": "MiniCPM5-2B-Q8_0.gguf",
+      "llama_dir": "llama-prism",
+      "num_ctx": 65536,
+      "kv_cache": "f16",
+      "spec_ngram": "",
+      "parallel": 1,
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 0,
+      "min_p": 0.0,
+      "presence_penalty": 0.0,
+      "tuned_vram_mib": 8192
+    },
     "ornith-1.5-9b": {
       "model_file": "Ornith-1.5-9B-Q4_K_M.gguf",
       "mmproj": "mmproj-Ornith-1.5-9B-BF16.gguf",
