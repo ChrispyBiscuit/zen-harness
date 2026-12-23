@@ -159,6 +159,10 @@ set -a; . "$CONF/env"; set +a
 exec "$VENV/bin/python" "$APP/backend/zazen_cli.py" "\$@"
 WRAP
 chmod 755 "$HOME/.local/bin/zazen"
+# a running Zazen would write its own copy of the settings over the change below when it restarts
+if [ "$SERVICE" = 1 ] && XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user is-active --quiet zazen 2>/dev/null; then
+  "$HOME/.local/bin/zazen" stop
+fi
 # the updater compares against what is installed
 (set -a; . "$CONF/env"; set +a; cd "$APP/backend" && "$VENV/bin/python" -c "
 import json, os, sys, paths, updater
