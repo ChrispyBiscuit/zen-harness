@@ -12,20 +12,22 @@ Everything Zazen does from a terminal, on Linux and Windows. This page is made f
 
 ### zazen chat
 
-Chat in the terminal (what plain `zazen` does). The model's thinking (dimmed) and its answer appear as they are written. Asks before running commands or changing files. In the chat: /new starts a new chat, /help lists what you can type, /quit leaves, Ctrl+C stops the current task.
+Chat in the terminal (what plain `zazen` does). Opens the full-screen view: the transcript with foldable steps and thinking, an input box for several lines, and cards that ask before commands run or files change. Enter sends, Alt+Enter or Ctrl+J starts a new line, Esc stops the task, Ctrl+O opens another chat, Ctrl+E shows every step, Ctrl+T shows the thinking, Ctrl+D leaves (a running task goes on). Type / for the commands: model, effort, permissions, files. In a very small or simple terminal, or with --plain, the chat is line by line.
 
 ```
-zazen chat [CHAT] [--no-thinking]
+zazen chat [CHAT] [--no-thinking] [--plain]
 ```
 
 - `CHAT`: continue this chat
 - `--no-thinking`: don't show the model's thinking, only its answers and actions
+- `--plain`: line by line, without the full-screen view
 
 Examples:
 
 ```
 zazen
 zazen chat 3f2a
+zazen chat --plain
 ```
 
 ### zazen run
@@ -990,3 +992,4 @@ zazen version
 | `ZAZEN_THINKING` | 0 hides the model's thinking in every chat and run |
 | `LWS_PORT` | the port of the app (default: the one in Settings, or 8765) |
 | `NO_COLOR` | set it to turn colours off |
+| `ZAZEN_MOTION` | off stops the full-screen chat's moving parts |

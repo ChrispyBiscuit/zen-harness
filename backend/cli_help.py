@@ -15,7 +15,8 @@ EXIT_CODES = [(0, "done"), (1, "it failed; one line on stderr says why"), (2, "t
               (4, "zazen run: an action needed approval and was refused, because nobody could answer"),
               (130, "interrupted with Ctrl+C")]
 ENV = [("ZAZEN_THINKING", "0 hides the model's thinking in every chat and run"),
-       ("LWS_PORT", "the port of the app (default: the one in Settings, or 8765)"), ("NO_COLOR", "set it to turn colours off")]
+       ("LWS_PORT", "the port of the app (default: the one in Settings, or 8765)"), ("NO_COLOR", "set it to turn colours off"),
+       ("ZAZEN_MOTION", "off stops the full-screen chat's moving parts")]
 
 
 def A(*names, **kw):
@@ -34,9 +35,12 @@ def table(z, m):
     return [
         ("Work", [
             ("chat", z.cmd_chat, "chat in the terminal (what plain `zazen` does)",
-             [A("chat", nargs="?", metavar="CHAT", help="continue this chat"), NOTHINK],
-             "The model's thinking (dimmed) and its answer appear as they are written. Asks before running commands or changing files. In the chat: /new starts a new chat, /help lists what you can "
-             "type, /quit leaves, Ctrl+C stops the current task.", ["zazen", "zazen chat 3f2a"]),
+             [A("chat", nargs="?", metavar="CHAT", help="continue this chat"), NOTHINK,
+              A("--plain", action="store_true", help="line by line, without the full-screen view")],
+             "Opens the full-screen view: the transcript with foldable steps and thinking, an input box for several lines, and cards that ask before commands run or files change. "
+             "Enter sends, Alt+Enter or Ctrl+J starts a new line, Esc stops the task, Ctrl+O opens another chat, Ctrl+E shows every step, Ctrl+T shows the thinking, Ctrl+D leaves "
+             "(a running task goes on). Type / for the commands: model, effort, permissions, files. In a very small or simple terminal, or with --plain, the chat is line by line.",
+             ["zazen", "zazen chat 3f2a", "zazen chat --plain"]),
             ("run", z.cmd_run, "do one task, then exit",
              [A("task", nargs="*", metavar="TASK", help="what to do; - or nothing reads it from standard input"),
               A("-y", "--yes", action="store_true", help="approve every action (commands, file changes) without asking"),

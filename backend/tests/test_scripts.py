@@ -7,7 +7,7 @@ import sys
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = ["headless_api.py", "zazen_cli_e2e.py", "machines_e2e.py", "machine_jobs_e2e.py"] + (["headless_tray.py"] if os.name == "nt" else [])   # a Linux server has no tray
+SCRIPTS = ["headless_api.py", "zazen_cli_e2e.py", "zazen_tui_e2e.py", "machines_e2e.py", "machine_jobs_e2e.py"] + (["headless_tray.py"] if os.name == "nt" else [])   # a Linux server has no tray
 
 
 @pytest.mark.slow

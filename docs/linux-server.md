@@ -39,7 +39,7 @@ installs everything that needs no password and prints the one command left for a
 **From the terminal**
 
 ```bash
-zazen                                   # chat; asks before running commands or changing files
+zazen                                   # full-screen chat; asks before running commands or changing files
 zazen run "why is nginx failing?"       # one task, then exit
 git diff | zazen run -                  # the task from a pipe
 zazen run --yes "update the changelog"  # approve everything: only for tasks you trust

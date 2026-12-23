@@ -1,6 +1,6 @@
 """The `zazen` command: Zazen from a terminal, on Linux and Windows. It talks to the running app and starts it if needed.
 
-This file: chat and run, setup, and control of the app itself. cli_manage.py: chats, models, settings and the rest.
+cli_tui.py: the full-screen chat. This file: the plain chat and run, setup, and control of the app itself. cli_manage.py: chats, models, settings and the rest.
 cli_help.py: the table every command, its help and docs/cli.md come from. cli_core.py: what they share.
 """
 import asyncio
@@ -209,11 +209,18 @@ def _thinking(a):
 def cmd_chat(a):
     ensure_up()
     thinking = _thinking(a)
+    cid = cli_manage._chat(a.chat)["id"] if a.chat else None
+    if not a.plain:
+        import cli_tui
+        if cli_tui.usable():
+            cid, working = cli_tui.main(cli_core.port(), cid, thinking)
+            if cid:
+                print(dim(f"{'Still working. ' if working else ''}Continue this chat: zazen chat {cid[:8]}"))
+            return
     try:
         import readline  # noqa: F401  (line editing and history)
     except ImportError:
         pass
-    cid = cli_manage._chat(a.chat)["id"] if a.chat else None
     print(f"{bold('Zazen')}  {dim('/help, /new, /quit, Ctrl+C stops a task')}")
     while True:
         try:
