@@ -1455,6 +1455,14 @@ HELPER_RULE = ("\n- Helper agents: other machines are paired with this one. When
                "'files'. Get its report with wait_task before your final answer, check it, and say which machine helped. Work with "
                "no such part (one quick step, only about this PC) you do alone. If a helper fails or is too slow, do its part "
                "yourself. Without 'machine' a sub-task runs on this PC and competes with you for its graphics card.")
+HELPER_ANY_BRIEF = ("answer the request independently from your own sources, so the two results can be compared. If it asks to "
+                    "build or write something, don't make it: list what it needs, the edge cases and the checks it must pass")
+HELPER_WAIT = 180                 # seconds a finished draft waits for the helper's report
+# the request is about files on this PC: a path, a file name, "my documents", "this project"
+LOCAL_FILES_RX = re.compile(r"(?<![\w])[A-Za-z]:[\\/]|(?<![\w:/])[~.]{0,2}/[\w.-]+/|\\\\\w|(?<![\w./@-])[\w-]+\.(?!(?:com|org|net|io|ai|dev|gov|edu|co|uk)\b)"
+                            r"[a-z][a-z0-9]{1,4}\b|\b(?:my|this|the|our|attached) (?:\w+ )?(?:files?|folders?|documents?|downloads|desktop|"
+                            r"project|repo(?:sitory)?|codebase|code|attachments?|spreadsheet|pdf|screenshot)\b", re.I)
+HELPER_LOOK = {"read_file", "read_document", "list_dir", "find_files", "search_text", "search_documents", "code_graph"}
 HELPER_TOOLS = {"delegate_task", "wait_task", "task_status", "fetch_task_file"}
 HELPER_FREE = HELPER_TOOLS | {"list_machines", "update_tracker", "ask_user", "available_tools", "read_guide", "go_extensive"}
 
@@ -2655,6 +2663,7 @@ class AgentEngine:
                 if repair_sent and self._check_level == "full":
                     self._check_level = "light"       # the repair already targets the flagged details
                 self._last_check_level = self._check_level      # "continue" turns keep the task's level
+                self._helper_goal = " ".join(str(a.get("goal") or "").split())[:300]
                 self._helper_part = self._helper_choice(a.get("helper"), size, a.get("only_this_pc"))
                 if a.get("goal") and self.cfg.get("interpret_first", False):    # the "understand the request" setting
                     self._apply_interpretation(a, getattr(self, "_lean_t0", None))
@@ -2799,7 +2808,8 @@ class AgentEngine:
                 + (sorted(self._helper_tools()) if self.reg is not None else []))
 
     # ---- helper agents on paired machines: used by default (the user's rule, 2026-12-23)
-    _helpers, _helper_part, _helper_refusals, _helper_seen = (), "", 0, 0
+    _helpers, _helper_part, _helper_goal, _helper_task = (), "", "", ""
+    _helper_refusals, _helper_seen, _helper_step = 0, 0, None
 
     def _helper_tools(self):
         """Offered from the first step when this machine has children, reachable or not: the tool list stays fixed."""
@@ -2807,9 +2817,13 @@ class AgentEngine:
             return set()
         return HELPER_TOOLS & set(self.reg.by_name)
 
+    def _reset_helper(self):
+        self._helpers, self._helper_part, self._helper_goal, self._helper_task = [], "", "", ""
+        self._helper_refusals, self._helper_seen, self._helper_step = 0, 0, None
+
     def _find_helpers(self):
         """Once per message: the paired machines free to help now. Without one nothing is asked for or insisted on."""
-        self._helpers, self._helper_part, self._helper_refusals, self._helper_seen = [], "", 0, 0
+        self._reset_helper()
         if not self._helper_tools() or self._role not in ("main", None, ""):
             return
         try:
@@ -2843,30 +2857,87 @@ class AgentEngine:
             _log({"helper": part or "none", "said": said[:200], "only_here": only_here, "free": self._helpers, "conv": self.ctx.conv_id})
         return part
 
-    def _note_helper(self):
-        """The part chosen for the helper goes with the message, so the agent hands it over with a full brief."""
-        if not self._helper_part:
+    def _start_helper(self, user_text):
+        """Hand the helper its part before the agent's own first step. The app does it: asked to, Bonsai 2 made its own
+        calls instead, and repeated them when one was refused. Work on this PC's files is left to the agent: only it can say
+        which files the helper needs (_helper_gate reminds it)."""
+        part = self._helper_part
+        if not part or self.should_stop():
             return
-        m = self._turn_user_msg
-        note = (f"\n\n{REMINDER_TAG}\nA helper machine is free ({'; '.join(self._helpers)}). Its part: {self._helper_part}\nStart it with "
-                "delegate_task(machine='auto', task=<the full brief>, files=[…]) now, or right after one look at what the brief "
-                "needs. Then do your own part; wait_task before the final answer.\n</system-reminder>")
+        t, args = self.reg.get("delegate_task"), {"machine": "auto", "title": (self._helper_goal or user_text or part)[:60]}
+        if getattr(self, "_code_work", False) or self.ctx.is_subagent or LOCAL_FILES_RX.search(user_text or "") or isinstance(
+                self._turn_user_msg.get("content"), list) or self._decision(t, "delegate_task", args) != "auto":
+            return self._note_to_turn(f"A helper machine is free ({'; '.join(self._helpers)}). Its part: {part}\nStart it with "
+                                      "delegate_task(machine='auto', task=<the full brief>, files=[…]) now, or right after one look at what "
+                                      "the brief needs. Then do your own part; wait_task before the final answer.")
+        args["task"] = (
+            "Another agent is working on the request below at the same time, and you do one part of it.\n\n"
+            f"THE REQUEST: {(user_text or '')[:4000]}\n" + (f"IN SHORT: {self._helper_goal}\n" if self._helper_goal else "")
+            + f"YOUR PART: {part if part != HELPER_ANY else HELPER_ANY_BRIEF}\n\n"
+            "You can't see the other agent's chat or files. Work quickly: a few focused steps, only your part. Reply with the "
+            "findings first, exact figures, a source URL for each fact, and what you could not confirm.")
+        cid = "helper_" + os.urandom(4).hex()
+        self.emit("tool_call", id=cid, name="delegate_task", kind=t["kind"], desc=args["title"], args=args)
+        try:
+            info = self.ctx.host.delegate(task=args["task"], title=args["title"], context="", parent=self.ctx.conv_id, machine="auto")
+        except Exception as e:                    # no helper after all: the agent does everything itself
+            self._helper_part = ""
+            self.emit("tool_result", id=cid, text=f"No helper this time: {e}", ok=False)
+            _log({"helper_start_error": repr(e)[:200], "conv": self.ctx.conv_id})
+            return
+        self._helper_task, self.turn["delegated"] = info["id"], 1
+        on = info.get("machine") or "another machine"
+        self.emit("tool_result", id=cid, text=f"started task {info['id']} on {on}", ok=True, display={
+            "type": "delegate", "task_id": info["id"], "title": args["title"], "task": args["task"], "conv_id": info.get("conv_id")})
+        _log({"helper_started": info["id"], "on": on, "part": part, "conv": self.ctx.conv_id})
+        self._note_to_turn(f"A helper agent on {on} is already working on this (task {info['id']}): "
+                           f"{part if part != HELPER_ANY else HELPER_ANY_BRIEF}\nDon't delegate that again. Do the rest with your own tools. "
+                           "Its report arrives here by itself; don't wait for it.")
+
+    def _note_to_turn(self, note):
+        m, note = self._turn_user_msg, f"\n\n{REMINDER_TAG}\n{note}\n</system-reminder>"
         if isinstance(m.get("content"), list):
             m["content"][0]["text"] += note
         else:
             m["content"] = (m.get("content") or "") + note
-        self.emit("status", text="Using a helper: " + self._helper_part[:80])
+
+    def _helper_report(self):
+        """The agent is ready to answer while its helper still works: its draft stays on screen for up to HELPER_WAIT
+        seconds. True = the report joined the chat and the answer is written again with it. Later reports are handled as for
+        any sub-task (the chat continues with them)."""
+        tid, self._helper_task = self._helper_task, ""
+        if not tid or self.should_stop() or getattr(self, "_force_answer", False):
+            return False
+        try:
+            if self.ctx.host.wait(tid, 0, self.should_stop)["status"] in ("done", "failed", "stopped"):
+                return not self.notes.empty()             # it finished during the run: read already, or in the notes now
+            self.emit("status", text="Waiting for the helper's report…")
+            info = self.ctx.host.wait(tid, HELPER_WAIT, self.should_stop) or {}
+        except Exception as e:
+            _log({"helper_wait_error": repr(e)[:200], "conv": self.ctx.conv_id})
+            return False
+        _log({"helper_report": info.get("status"), "chars": len(info.get("result") or ""), "conv": self.ctx.conv_id})
+        if info.get("status") != "done" or not info.get("result") or self.should_stop():
+            return False
+        self.emit("answer_retract", reason="adding the helper's report")
+        self.history.append({"role": "user", "content": f"{REMINDER_TAG}\nThe helper's report just arrived:\n{info['result'][:8000]}\n\n"
+                             "Compare it with your answer above: correct what it shows to be wrong, add what is missing, and say "
+                             "where the two disagree. Then give the complete final answer again, with sources: the earlier version is "
+                             "hidden from the user. Mention in a few words that a helper agent took part. This note is from the app, not the "
+                             "user: don't reply to it.\n</system-reminder>"})
+        return True
 
     def _helper_gate(self, name):
-        """True once, when the agent goes on alone with a part set aside for a helper. Two calls first: a brief often
-        needs a look at the files."""
-        if (not getattr(self, "_helper_part", "") or self.turn.get("delegated") or name in HELPER_FREE
-                or self._helper_refusals):
+        """True when the agent goes on alone with a part set aside for a helper: at most in two steps. Two calls that only
+        look at files come first, as the brief may need them."""
+        if (not self._helper_part or self.turn.get("delegated") or name in HELPER_FREE
+                or self._helper_refusals >= 2 and self._helper_step != self.turn.get("steps")):
             return False
-        self._helper_seen += 1
-        if self._helper_seen <= 2:
+        if name in HELPER_LOOK and self._helper_seen < 2:
+            self._helper_seen += 1
             return False
-        self._helper_refusals = 1
+        if self._helper_step != self.turn.get("steps"):
+            self._helper_refusals, self._helper_step = self._helper_refusals + 1, self.turn.get("steps")
         return True
 
     def _basic_budget(self):
@@ -4523,7 +4594,7 @@ class AgentEngine:
         self._gather_job = None          # fan-out workers running in the background while the main model works
         self._gather_nudges = 0          # times it was sent back to keep working while the workers run
         self._fan_due, self._fan_gate_refusals = False, 0    # fan-out expected before its own research
-        self._helpers, self._helper_part, self._helper_refusals, self._helper_seen = [], "", 0, 0
+        self._reset_helper()
         self._last_tracker_args = None
         self._fetch_sizes = {}
         self._checkin_ignored = 0
@@ -4635,7 +4706,7 @@ class AgentEngine:
             # once per folder: only an empty one); everything else is evidence mode
             self.ctx.project_build = self._project_build(fresh=not (continuing or resuming or forced_deep))
             self._decide_turn_tools()
-            self._note_helper()
+            self._start_helper(user_text)
             need, decided = False, False
             if self._effort:
                 # the agent judged the effort itself (guideline in the lean prompt): plan size and thinking per step.
@@ -4795,6 +4866,8 @@ class AgentEngine:
                 if not calls:
                     if not self.inbox.empty() or not self.notes.empty():
                         continue                  # the user added something during the answer
+                    if self._helper_report():
+                        continue
                     if self._gather_job is not None and not self.should_stop():
                         # it tried to answer while the workers still run: that text was held back (never shown);
                         # drop it and use the time instead
@@ -5341,8 +5414,8 @@ class AgentEngine:
             ok, text = False, repeat
         elif self._helper_gate(name):
             ok, text = False, (f"{name} did not run yet: a helper machine is free, and this part was set aside for it: {self._helper_part}\n"
-                               f"Start it now with delegate_task(machine='auto', task=<the full brief>, files=[…]), then repeat this "
-                               f"{name} call. If a helper really can't add anything here, just repeat the call.")
+                               f"Start it now with delegate_task(machine='auto', task=<the full brief>, files=[…]), then run this "
+                               f"{name} call again.")
         elif fan_gate:
             # the task needs lookups and workers are available: they start first (the rule — if it can be
             # parallelized, it should be). At most twice, so a model that can't comply is never stuck.
@@ -7078,7 +7151,7 @@ Short phrases, no padding. If the message is trivial chat, keep everything minim
     def _plan_phase(self):
         """Spend a token budget writing out an approach before any action (no tools, no hidden thinking)."""
         budget = int(getattr(self, "_plan_budget", EFFORT_PLAN["brief"]) or 0)   # decided per request, not a setting
-        if budget <= 0 or self._force_answer:
+        if budget <= 0 or getattr(self, "_force_answer", False):
             return
         self.emit("status", text="Planning an approach…")
         self.emit("plan_start", budget=budget)
