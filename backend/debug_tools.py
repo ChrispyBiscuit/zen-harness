@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 
 NO_WINDOW = 0x08000000
 HEADLESS_ENV = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "QT_QPA_PLATFORM": "offscreen",
@@ -378,6 +379,7 @@ def _stream(argv, cwd, timeout, c, env=None, flight_root=None):
     stuck_at = ""
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=e, creationflags=NO_WINDOW)
+    _bind_to_app(proc)
     q = queue.Queue()
 
     def pump():

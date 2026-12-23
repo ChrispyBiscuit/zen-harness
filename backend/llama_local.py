@@ -45,9 +45,12 @@ def _free_port(preferred):
 _job = None
 
 
-def _bind_to_app(proc):
-    """Put the server in a Windows job object that kills it when this app's process ends — however it ends
-    (crash, taskkill /F, closed window). atexit/stop() only cover a clean exit."""
+def bind_to_app(proc):
+    """Put a child process in a Windows job object that kills it when this app's process ends — however it ends
+    (crash, taskkill /F, closed window). atexit/stop() only cover a clean exit. Its own children join the job too:
+    a script a PowerShell command started dies with the app instead of outliving it (orphan python.exe after a
+    crash or an update restart). For the model servers and every process the agent starts; never for what must
+    outlive the app (the updater's helper, the relaunch, an Explorer window)."""
     global _job
     if os.name != "nt":
         return
@@ -82,6 +85,9 @@ def _bind_to_app(proc):
         k32.AssignProcessToJobObject(wintypes.HANDLE(_job), wintypes.HANDLE(int(proc._handle)))
     except Exception:
         pass
+
+
+_bind_to_app = bind_to_app
 
 
 def reap_orphans():

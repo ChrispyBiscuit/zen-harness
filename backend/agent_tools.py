@@ -34,6 +34,7 @@ READ, NET, WRITE, EXEC, INPUT, MCP = "read", "net", "write", "exec", "input", "m
 # background processes and threads. CLOUD (sending context to the OpenAI advisor) asks.
 NOTE, CONTROL, CLOUD = "note", "control", "cloud"
 import paths
+from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 TRACKERS = paths.data("agent_trackers")
 MEMORY_FILE = paths.data("agent_memory.md")
 SCREEN_TOOLS = {"screen_size", "list_windows", "screenshot", "mouse_move", "mouse_click", "mouse_drag",
@@ -1407,6 +1408,7 @@ def t_powershell(a, c):
         fl_dir = None
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, creationflags=0x08000000, env=fl_env)
+    _bind_to_app(proc)                          # it and what it starts close with the app, however the app ends
     q = queue.Queue()
 
     def pump():

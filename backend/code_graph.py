@@ -495,6 +495,38 @@ def _py_facts(src, tree):
 
 
 # ------------------------------------------------------------------------------------------------------- facts
+# a name used as a value, not called: an entry in a dispatch table (the tool list's t_read_file), a callback
+# argument (addEventListener("click", onClick)), a dict/object value. Without these a tool function had 0 callers.
+_VALUE_PARENTS = {"list", "tuple", "set", "expression_list", "argument_list", "keyword_argument", "pair",  # Python
+                  "array", "arguments", "object"}                                                            # JS/TS
+
+
+def _value_refs(src, root):
+    out = []
+    for n in _walk(root):
+        if n.type not in ("identifier", "shorthand_property_identifier"):
+            continue
+        par = n.parent
+        if par is None or par.type not in _VALUE_PARENTS:
+            continue
+        if par.type in ("keyword_argument", "pair") and par.child_by_field_name("value") != n:
+            continue                                  # the key of a dict / the name of a keyword, not the value
+        # the table it sits in: BUILTIN = [ ... ("read_file", ..., t_read_file), ... ]
+        owner, up = "", par
+        for _ in range(12):
+            if up is None or up.type in ("function_definition", "class_definition", "function_declaration",
+                                         "method_definition", "arrow_function"):
+                break
+            if up.type in ("assignment", "variable_declarator", "assignment_expression"):
+                left = up.child_by_field_name("left") or up.child_by_field_name("name")
+                if left is not None and left.type == "identifier":
+                    owner = _t(src, left)
+                break
+            up = up.parent
+        out.append((_t(src, n), n.start_point[0] + 1, n.start_byte, owner))
+    return out
+
+
 def facts(path):
     """Parsed facts of one file (cached by mtime and size), or None (not a supported language, too big, unreadable)."""
     lang = LANG_OF.get(os.path.splitext(path)[1].lower())
@@ -521,6 +553,7 @@ def facts(path):
             return None
         tree = p.parse(src)
         f = _py_facts(src, tree) if lang == "python" else _js_facts(src, tree)
+        f["refs"] = _value_refs(src, tree.root_node)
         f["parse_errors"] = tree.root_node.has_error
         f["src"] = src
     except Exception:
@@ -798,9 +831,9 @@ def _symbols(files):
         if f is None:
             continue
         for name, d in f["defs"].items():
-            out[name].append((p, d["line"], d["sig"]))
+            out[name].append((p, d["line"], d["sig"].strip()))
             if "." in name:
-                out[name.split(".", 1)[1]].append((p, d["line"], d["sig"]))
+                out[name.split(".", 1)[1]].append((p, d["line"], d["sig"].strip()))
     return out
 
 
@@ -820,10 +853,12 @@ def _call_name(text):
 
 
 def call_graph(root):
-    """Edges caller -> callee by name, over the project: ({(file, def)}: {callee names}), and callers per name."""
+    """Edges caller -> callee by name, over the project: ({(file, def)}: {callee names}), callers per name, and
+    the places each name is used as a value (a dispatch table, a callback) without being called."""
     files = project_files(root)
     callers = defaultdict(set)                          # callee name -> {(file, caller def or '<module>', line)}
     callees = defaultdict(set)                          # (file, def) -> {callee names}
+    refs = defaultdict(set)                             # name -> {(file, def or '<module>', line)}
     for p in files:
         f = facts(p)
         if f is None:
@@ -835,7 +870,9 @@ def call_graph(root):
             who = _enclosing(f, byte) or "<module>"
             callers[name].add((p, who, line))
             callees[(p, who)].add(name)
-    return files, callers, callees
+        for name, line, byte, owner in f.get("refs", ()):
+            refs[name].add((p, _enclosing(f, byte) or owner or "<module>", line))
+    return files, callers, callees, refs
 
 
 def question(root, action, target, target2="", cap=40):
@@ -845,18 +882,23 @@ def question(root, action, target, target2="", cap=40):
         return overview(root)
     if not available():
         return "The code graph needs tree-sitter, which isn't installed here."
-    files, callers, callees = call_graph(root)
+    files, callers, callees, refs = call_graph(root)
     syms = _symbols(files)
     rel = lambda p: os.path.relpath(p, root).replace("\\", "/")
     short = target.split(".")[-1]
     defs = syms.get(target) or syms.get(short) or []
+    # used as a value (a tool table entry, a callback): only for a name the project defines, so the code that
+    # calls it through the table can be found from there
+    vrefs = sorted(refs.get(short, ())) if defs else []
     lines = []
     if action == "callers":
         hits = sorted(callers.get(short, ()))
-        if not hits:
+        if not hits and not vrefs:
             return f"No calls to `{target}` found in {len(files)} files." + (_close(short, syms) if not defs else "")
         lines = [f"{rel(p)}:{line} in {who}" for p, who, line in hits]
-        head = f"{len(hits)} call(s) to `{target}`" + (f" (defined at {rel(defs[0][0])}:{defs[0][1]})" if defs else "")
+        lines += [f"{rel(p)}:{line} in {who} (passed as a value, called from there)" for p, who, line in vrefs]
+        head = f"{len(hits)} call(s) to `{target}`" + (f", {len(vrefs)} use(s) as a value" if vrefs else "") + \
+               (f" (defined at {rel(defs[0][0])}:{defs[0][1]})" if defs else "")
     elif action == "callees":
         if not defs:
             return f"No function `{target}` found.{_close(short, syms)}"
@@ -883,6 +925,7 @@ def question(root, action, target, target2="", cap=40):
         head = (f"Changing `{target}` ({rel(defs[0][0])}:{defs[0][1]}, {defs[0][2]}) affects {len(hits)} call site(s) "
                 f"in {len({p for p, _w, _l in hits})} file(s)")
         lines = [f"call: {rel(p)}:{line} in {who}" for p, who, line in hits]
+        lines += [f"used as a value: {rel(p)}:{line} in {who}" for p, who, line in vrefs]
         lines += [f"imports it: {rel(q)}" for q in sorted(set(importers))]
         lines += [f"test: {rel(t)}" for t in tests]
     elif action == "path":
@@ -932,6 +975,8 @@ def question(root, action, target, target2="", cap=40):
                 [f"length: {body.count(chr(10)) + 1} lines"] + \
                 [f"called from ({len(cs)}): " + ", ".join(f"{rel(a)}:{b}" for a, _w, b in cs[:8]) +
                  (" …" if len(cs) > 8 else "")] + \
+                ([f"used as a value ({len(vrefs)}): " + ", ".join(f"{rel(a)}:{b} in {w}" for a, w, b in vrefs[:5]) +
+                  (" …" if len(vrefs) > 5 else "") + " — called through that table/callback"] if vrefs else []) + \
                 [f"calls: " + ", ".join(sorted(callees.get(key, ()))[:15])] + \
                 ([f"also defined at: " + ", ".join(f"{rel(a)}:{b}" for a, b, _s in defs[1:4])] if len(defs) > 1 else [])
     else:

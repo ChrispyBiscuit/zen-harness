@@ -185,6 +185,37 @@ def test_graph_questions(tmp_path):
     assert "Did you mean" in cg.question(str(root), "explain", "make_bord")
 
 
+def test_a_function_called_through_a_table_is_found(tmp_path):
+    # tool functions are only referenced in the tool table: explain/callers used to say "called from (0)"
+    root = project(tmp_path, {
+        "tools.py": "def t_read(a):\n    return a\n\ndef t_write(a):\n    return a\n\n"
+                    "TABLE = [\n    ('read', t_read),\n    ('write', t_write),\n]\n",
+        "ui.js": "function onClick() {}\ndocument.addEventListener('click', onClick);\n"
+                 "export const handlers = { save: onClick };\n"})
+    out = cg.question(str(root), "explain", "t_read")
+    assert "used as a value (1): tools.py:8 in TABLE" in out
+    assert "tools.py:9 in TABLE (passed as a value" in cg.question(str(root), "callers", "t_write")
+    js = cg.question(str(root), "callers", "onClick")
+    assert "ui.js:2" in js and "ui.js:3" in js
+    assert "No calls to `TABLE`" in cg.question(str(root), "callers", "TABLE")   # a variable isn't a function
+
+
+def test_code_work_offers_code_graph_on_both_paths():
+    from offline_suite import engine
+    e = engine(tool_gate=True, tool_profiles=True, compact_prompt=True)
+    e._code_work = True
+    assert "code_graph" in e._core_names()
+    assert "code_graph" in e.system_prompt() and "action='explain'" in e.system_prompt()
+    e._basic = True
+    assert "code_graph" in {s["function"]["name"] for s in e._schemas(True)}
+    assert "code_graph shows how code connects" in e._basic_system_prompt()
+    e._code_work = False                       # research or chat: neither the tool nor the advice
+    assert "code_graph" not in {s["function"]["name"] for s in e._schemas(True)}
+    assert "code_graph" not in e._basic_system_prompt()
+    e._basic = False
+    assert "To see how code connects" not in e.system_prompt()
+
+
 def test_a_write_reports_the_break_and_a_fix_clears_it(tmp_path):
     import agent_tools as at
     root = project(tmp_path, {"src/config.js": CONFIG_JS})

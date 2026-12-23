@@ -41,6 +41,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the folder above tests/
 
@@ -111,6 +112,7 @@ def serve(cmd, cwd=None, port=None, ready_timeout=15, env=None):
     log = os.fdopen(fd, "w", encoding="utf-8")
     argv = _argv(cmd, port, url)
     proc = subprocess.Popen(argv, cwd=cwd, env=full_env, stdout=log, stderr=subprocess.STDOUT)
+    _bind_to_app(proc)
     srv = Server(proc, port, log_path, cwd, full_env)
     try:
         deadline = time.time() + ready_timeout

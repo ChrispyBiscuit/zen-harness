@@ -24,8 +24,11 @@ BACKEND = os.path.dirname(os.path.dirname(HERE))
 ap = argparse.ArgumentParser()
 ap.add_argument("--run", default="ab1")
 ap.add_argument("--limit", type=int, default=0)
+ap.add_argument("--ids", default="", help="comma-separated question ids, e.g. zen-05,zen-06")
 ap.add_argument("--cap", type=int, default=600, help="seconds per answer")
 ap.add_argument("--settings", default=os.path.expanduser(r"~\programs(x86)\Zazen\settings.json"))
+ap.add_argument("--ctx", type=int, default=40960, help="context cap (Settings → Hardware): the auto fit's 60K "
+                "spilled ~500 MB to system RAM on the 8 GB card and generation fell from 27 to 0.6 tok/s")
 ap.add_argument("--report", action="store_true")
 args = ap.parse_args()
 RUN = os.path.join(HERE, "runs", args.run)
@@ -114,7 +117,8 @@ def base_cfg(ws):
     c = dict(DEFAULT_AGENT, **(s.get("agent") or {}))
     c.update(roots=[ws], fanout=dict(c.get("fanout") or {}, enabled=False), hybrid={"enabled": False},
              advisor={"enabled": False}, mcp_servers=[], screen_control=False, delegation=False, plan_mode=False,
-             file_index=False, allow_rules=[], memory_recall=False, playbooks=False, lean_reference=False)
+             file_index=False, allow_rules=[], memory_recall=False, playbooks=False, lean_reference=False,
+             hardware=dict(c.get("hardware") or {}, num_ctx=args.ctx))
     return c
 
 
@@ -169,6 +173,8 @@ def main():
     if os.path.exists(OUT):
         done = {(json.loads(l)["id"], json.loads(l)["variant"]) for l in open(OUT, encoding="utf-8") if l.strip()}
     qs = gold()[:args.limit] if args.limit else gold()
+    if args.ids:
+        qs = [g for g in qs if g["id"] in args.ids.split(",")]
     for i, g in enumerate(qs):
         order = ("off", "on") if i % 2 == 0 else ("on", "off")
         for v in order:

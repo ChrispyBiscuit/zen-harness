@@ -626,6 +626,7 @@ class Ledger:
                 argv=[*py,"-m","pytest",*sorted(set(paths)),"--junitxml="+str(report),"-q","-p","no:cacheprovider"]
             import subprocess
             proc=subprocess.Popen(argv,cwd=str(self.root),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",shell=shell,creationflags=0x08000000 if os.name=="nt" else 0)
+            from llama_local import bind_to_app;bind_to_app(proc)
             stopped=False
             while True:
                 try:text,_=proc.communicate(timeout=.5);break

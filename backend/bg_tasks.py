@@ -19,6 +19,7 @@ import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 import paths
+from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 LOG_DIR = paths.data("agent_bg")
 PIDS_FILE = os.path.join(LOG_DIR, "pids.json")
 MAX_RUNNING = 6
@@ -106,6 +107,7 @@ class BgManager:
             ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", p.script],
             cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=0x08000000, env=env)
+        _bind_to_app(p.proc)                    # a dev server dies with the app even after a crash (atexit doesn't run)
         threading.Thread(target=self._pump, args=(p,), daemon=True).start()
         threading.Thread(target=self._track, args=(p,), daemon=True).start()
         self._notify("started", p)

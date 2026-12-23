@@ -18,6 +18,7 @@ import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 import paths
+from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 DATA_DIR = paths.data_dir()
 SANDBOX_DIR = paths.data("sandbox")
 RUNNER = os.path.join(SANDBOX_DIR, "runner.mjs")
@@ -56,6 +57,7 @@ class Session:
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      cwd=SANDBOX_DIR, text=True, encoding="utf-8", bufsize=1,
                                      creationflags=0x08000000)
+        _bind_to_app(self.proc)
         self.lines = queue.Queue()
         self.err = []
         threading.Thread(target=self._pump, daemon=True).start()

@@ -163,7 +163,7 @@ plausible (not all zero), did the command do what the user wanted? If not, corre
 - If the same approach fails twice, change course: re-read the error and look it up — web_search the exact \
 error message, or how others solve this problem (official docs, known issues, a working example) — then try \
 something fundamentally different, or explain what is blocking you.
-- Before editing a file, read_file the part you will change. When a task or a failure spans several files, focus_pack(goal=...) brings the relevant functions from all of them in one block (call it again with names=[...] for what is missing) instead of reading whole files one by one. Use edit_file for targeted changes \
+- Before editing a file, read_file the part you will change. When a task or a failure spans several files, focus_pack(goal=...) brings the relevant functions from all of them in one block (call it again with names=[...] for what is missing) instead of reading whole files one by one. To see how code connects — what calls a function, what it calls, the chain between two functions, what a change would break — use code_graph: action='explain' name='Class.method' gives its definition, callers and callees in one call, where search_text and read_file take several. Use edit_file for targeted changes \
 — easiest by line numbers (start_line/end_line + new, numbers as shown; edits=[...] for several changes at once), or by exact 'old' text — and write_file only for new files, not to change a few lines. \
 Think briefly — just enough to choose the next action — then act: a tool result is worth more than more \
 deliberation, and you can think again after it. When you are unsure how a library, an API or your own code behaves, check it instead of reasoning it out: run a \
@@ -2747,6 +2747,10 @@ class AgentEngine:
         mem = at.read_memory()
         custom = str(self.cfg.get("custom_instructions") or "").strip()
         extra = ""
+        if "code_graph" in self._basic_tools() and self.reg is not None and "code_graph" in self.reg.by_name:
+            extra += ("\n- Code: code_graph shows how code connects in one call — action='explain' name='Class.method' "
+                      "(definition, callers, callees), 'callers', 'callees', 'path' (name to name2), 'impact'. Then "
+                      "read_file(path, symbol=...) shows the function itself.")
         if mem:
             extra += "\n\nWhat you know about the user (saved memory):\n" + mem
         if custom:
@@ -2756,6 +2760,11 @@ class AgentEngine:
         return BASIC_SYSTEM.format(user=os.environ.get("USERNAME", "the user"), today=self._today(),
                                    roots="; ".join(self.ctx.roots) or "none", workspace=self._workspace_text(),
                                    extra=extra, shapes=answer_shapes.TEXT)
+
+    def _basic_tools(self):
+        """The basic path's tools; on code work also code_graph (a question about how code works answered on the basic
+        path never had it: 0 calls in the code_graph A/B). Decided at turn start, so the list stays fixed."""
+        return BASIC_TOOLS + (["code_graph"] if getattr(self, "_code_work", False) else [])
 
     def _basic_budget(self):
         return max(2, int(self.cfg.get("basic_calls") or 6))
@@ -5202,7 +5211,7 @@ class AgentEngine:
             basic_block = (f"{name} did not run: this is the basic path (no parallel workers). Do it with your own tools "
                            f"— several independent lookups can go in one step — or call go_extensive if the task "
                            f"really needs workers.")
-        elif self._basic and name not in BASIC_TOOLS and t is not None:
+        elif self._basic and name not in self._basic_tools() and t is not None:
             self._upgrade = f"it needs the {name} tool"             # switch to the full toolset at the next step
             basic_block = (f"{name} did not run yet: switching to the full toolset now. Call {name} again in your "
                            f"next step.")
@@ -6234,6 +6243,7 @@ class AgentEngine:
     # what a tool group's capability text becomes while the group is not loaded (one line; available_tools has more)
     _LAYERS = (
         ("focus_pack", r" When a task or a failure spans several files, focus_pack\(goal=\.\.\.\).*?one by one\.", ""),
+        ("code_graph", r" To see how code connects — .*?take several\.", ""),
         ("browser_open", r"; and a real in-app browser \(.*?use those numbers\.",
          ". A real in-app browser (open sites, click, type, fill forms, sign in when asked) loads on demand: "
          "available_tools(enable=[\"browser\"])."),
@@ -6500,7 +6510,7 @@ class AgentEngine:
     def _schemas(self, tools):
         compact = bool(self.cfg.get("compact_prompt", False))
         if self.reg and getattr(self, "_basic", False):          # the basic path: its core tools only
-            return self.reg.schemas([n for n in BASIC_TOOLS if n in self.reg.by_name], compact=compact) if tools or self._stable_tools() else []
+            return self.reg.schemas([n for n in self._basic_tools() if n in self.reg.by_name], compact=compact) if tools or self._stable_tools() else []
         if not self.reg or (not tools and not self._stable_tools()):
             return []
         if isinstance(tools, list) and self.cfg.get("backend", "llama") != "llama":

@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 
 PROTOCOL = "2025-06-18"
 _NO_WINDOW = 0x08000000
@@ -98,6 +99,7 @@ class StdioServer(_Base):
                 creationflags=_NO_WINDOW)
         except OSError as e:
             raise MCPError(f"cannot start '{cmd}': {e}")
+        _bind_to_app(self.proc)                 # an MCP server (often npx -> node) closes with the app
         threading.Thread(target=self._read_out, daemon=True).start()
         threading.Thread(target=self._read_err, daemon=True).start()
         self.request("initialize", self._init_params())
