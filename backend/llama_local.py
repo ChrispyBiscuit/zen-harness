@@ -401,6 +401,7 @@ def compute_per_token(ubatch=None):
     (slightly slower prompt reading, same generation speed)."""
     return COMPUTE_PER_TOKEN * max(64, int(ubatch or 512)) / 512
 FIXED_OVERHEAD_MB = 450            # CUDA context, scratch buffers
+SAME_KV_OVERHEAD_MB = 150          # the same, as measured with one cache type for K and V (slow_reason)
 MARGIN_MB = 200                    # left free for the desktop
 
 
@@ -739,11 +740,49 @@ def _free_vram_mib():
         return 0
 
 
+def slow_reason(model_name, blob, free_mib, ctx, extra_args=()):
+    """Why a model is about to run slowly, for the warning the user sees. reason "memory": it fits this card, but not
+    in what is free now (close programs, or a smaller context: ctx_fits, 0 when none fits); "size": the weights alone
+    are larger than the card. Measured on an 8 GB RTX 3070 (Bonsai 2 27B, q8/q4 cache): 32K needs 7.1 GB, 7.4 free:
+    38 tok/s; 40K needs 7.3 GB, 7.0 free: 13.6; 48K and 60K with 7.1 free: no answer in 100 s; split: 2.6. Different
+    types for K and V cost extra while running (no kernel for the pair in this build: converted to f16); one type does
+    not: 60K with q4/q4 ran at 32 tok/s with 7.0 GB free, 0.3 of it left over."""
+    import hardware
+    opt = lambda name, default=None: next((extra_args[i + 1] for i in range(len(extra_args) - 2, -1, -1)
+                                           if extra_args[i] == name), default)
+    meta, weights = gguf_meta(blob), os.path.getsize(blob) / 1048576
+    k = opt("-ctk", "f16")
+    v = opt("-ctv", k)
+    per = (kv_bytes_per_token(meta, k) + kv_bytes_per_token(meta, v)) / 2 + compute_per_token(opt("-ub"))
+    base = weights + (FIXED_OVERHEAD_MB if k != v else SAME_KV_OVERHEAD_MB) + (kv_fixed_bytes(meta, k) + kv_fixed_bytes(meta, v)) / 2 / 1048576
+    total = gpu_total_mib()
+    reason = "memory" if total and weights + FIXED_OVERHEAD_MB + MARGIN_MB <= total else "size"
+    fits = int((free_mib - base) * 1048576 / per) // 4096 * 4096 if per else 0
+    return {"model": model_name, "reason": reason, "need_mib": int(base + ctx * per / 1048576),
+            "free_mib": int(free_mib), "total_mib": total, "ctx": int(ctx),
+            "ctx_fits": fits if reason == "memory" and 8192 <= fits < ctx else 0,
+            "programs": hardware.vram_programs(total)[:8] if reason == "memory" else []}
+
+
+def end_now(slot="main"):
+    """End a slot's server at once, also while it is still loading or stuck on a request: stop() waits for the lock
+    that ensure() holds until the model is up. The next message starts it again."""
+    proc = _slots[slot]["proc"]
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    stop(slot)
+
+
 def ensure(model_name, parallel=2, num_ctx=10000, status=lambda s: None, extra_args=(), slot="main", gpu=True,
-           high_priority=False, unified=False, exe_dir=None):
+           high_priority=False, unified=False, exe_dir=None, warn=None):
     """Start (or reuse) the server for `model_name` in `slot`; returns its base URL.
     gpu=False: all layers on the CPU (llama.cpp still uses the GPU briefly to read prompts, ~0.25 GB).
-    unified=True: the parallel slots share ONE num_ctx context pool (--kv-unified) instead of num_ctx each."""
+    unified=True: the parallel slots share ONE num_ctx context pool (--kv-unified) instead of num_ctx each.
+    warn(info): called when the model and its context don't fit in the free GPU memory, which makes it slow: weights
+    split onto the CPU, or a cache that overflows into system RAM (slow_reason)."""
     parallel = max(1, min(4, int(parallel)))
     extra_args = [str(a) for a in extra_args]
     if unified and parallel > 1:
@@ -777,6 +816,13 @@ def ensure(model_name, parallel=2, num_ctx=10000, status=lambda s: None, extra_a
         log_path = os.path.join(_state_dir(), "swarm_server.log" if slot == "main" else f"swarm_server_{slot}.log")
         log = open(log_path, "w")
         ctx = int(num_ctx) * (1 if (unified and parallel > 1) else parallel)
+        if warn and gpu and free_mib:
+            try:
+                info = slow_reason(model_name, blob, free_mib, ctx, extra_args)
+                if big or info["need_mib"] > free_mib:
+                    warn(info)
+            except Exception:
+                pass                      # a warning must never stop the model from starting
         # fits entirely: all layers on the GPU. Too big: let llama.cpp's --fit place the layers
         # (and MoE experts) between GPU and CPU, keeping a 1 GB margin for the desktop and
         # never shrinking the context below what the prompts need.

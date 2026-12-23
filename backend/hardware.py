@@ -314,3 +314,78 @@ def apply(cfg, backend=None, runtime_dir=None, gpu=None):
     cfg["vision_gpu"] = bool(p["vision_gpu"]) if not isinstance(p["vision_gpu"], str) else p["vision_gpu"] == "on"
     cfg["_auto_ctx"] = True                           # the planner sized it: no separate bigger-card pass
     return p
+
+
+def group_programs(rows, total_mib, least=40):
+    """[(gpu, program, MiB)] -> [{"name", "mib"}], largest first, for the GPU most of the memory is on. A reading
+    larger than the card is Windows' own counter error (seen: 95,145 MB on an 8 GB card) and is dropped."""
+    rows = [r for r in rows if 0 < r[2] <= (total_mib or 1 << 20)]
+    by_gpu = {}
+    for g, _, mib in rows:
+        by_gpu[g] = by_gpu.get(g, 0) + mib
+    if not by_gpu:
+        return []
+    main, out = max(by_gpu, key=by_gpu.get), {}
+    for g, name, mib in rows:
+        if g == main:
+            out[name] = out.get(name, 0) + mib
+    return [{"name": n, "mib": int(m)} for n, m in sorted(out.items(), key=lambda x: -x[1]) if m >= least]
+
+
+_WINDOWS_OWN = {"dwm", "csrss", "explorer", "shellexperiencehost", "startmenuexperiencehost", "searchhost",
+                "shellhost", "textinputhost", "applicationframehost"}
+
+
+def _program_name(pid):
+    import psutil
+    try:
+        p = psutil.Process(pid)
+        stem = os.path.splitext(p.name())[0]
+    except Exception:
+        return "Other programs"
+    if stem.lower() in _WINDOWS_OWN:
+        return "Windows desktop"
+    try:                                    # the name Task Manager shows
+        import win32api
+        exe = p.exe()
+        lang, cp = win32api.GetFileVersionInfo(exe, r"\VarFileInfo\Translation")[0]
+        return (win32api.GetFileVersionInfo(exe, rf"\StringFileInfo\{lang:04x}{cp:04x}\FileDescription") or stem).strip()
+    except Exception:
+        return stem
+
+
+def vram_programs(total_mib=0):
+    """The programs using the GPU's memory, largest first: [{"name", "mib"}]. [] when the system can't say."""
+    try:
+        rows = []
+        if os.name == "nt":                 # nvidia-smi shows N/A per program under Windows; its counters do say
+            import win32pdh
+            _, inst = win32pdh.EnumObjectItems(None, None, "GPU Process Memory", win32pdh.PERF_DETAIL_WIZARD)
+            q = win32pdh.OpenQuery()
+            try:
+                hs = []
+                for i in set(inst):
+                    m = re.match(r"pid_(\d+)_luid_(\w+?)_phys", i)
+                    if m:
+                        path = win32pdh.MakeCounterPath((None, "GPU Process Memory", i, None, 0, "Dedicated Usage"))
+                        hs.append((int(m[1]), m[2], win32pdh.AddEnglishCounter(q, path)))
+                win32pdh.CollectQueryData(q)
+                for pid, gpu, h in hs:
+                    try:
+                        v = win32pdh.GetFormattedCounterValue(h, win32pdh.PDH_FMT_LARGE)[1] / 1048576
+                    except Exception:
+                        continue            # the program ended meanwhile
+                    if v >= 1:
+                        rows.append((gpu, _program_name(pid), v))
+            finally:
+                win32pdh.CloseQuery(q)
+        else:
+            out = subprocess.run(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_memory",
+                                  "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10).stdout
+            for ln in out.splitlines():
+                g, pid, mib = [x.strip() for x in ln.split(",")]
+                if mib.isdigit():
+                    rows.append((g, _program_name(int(pid)), int(mib)))
+        return group_programs(rows, total_mib)
+    except Exception:
+        return []

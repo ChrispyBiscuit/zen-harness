@@ -29,7 +29,7 @@ from prompt_toolkit.styles import Style
 
 import osproc
 import paths
-from cli_text import clean, cut, diff, fill, markdown, width, wrap
+from cli_text import clean, cut, diff, fill, markdown, slow_model, width, wrap
 
 OK_, WARN, BAD, INFO = "#4ac680", "#f1b04a", "#f75c61", "#5baae6"
 
@@ -1047,6 +1047,9 @@ class UI:
             self.synced()
         elif kind == "status":
             self.status[cid] = e.get("text")
+        elif kind == "slow_model":
+            if not self.cid or cid == self.cid:
+                self.say(slow_model(e, brief=True), 30)
         elif kind == "tps":
             self.tps[cid] = e.get("tps") or 0
         elif kind == "ctx":

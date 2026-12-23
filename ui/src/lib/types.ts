@@ -128,3 +128,18 @@ export type Settings = {
   ui: { mode: "agent" | "chat" | "speech"; think: boolean; chat_model: string; notifications?: boolean; speech_model?: string }
   [k: string]: any
 }
+
+/** Why the model will be slow: too little free graphics memory (backend llama_local.slow_reason). */
+export interface SlowModel {
+  model: string
+  reason: "memory" | "size"
+  need_mib: number
+  free_mib: number
+  total_mib: number
+  ctx: number
+  /** The largest context that fits in what is free now; 0 when none does. */
+  ctx_fits: number
+  /** Where a smaller context has to be set to take effect. */
+  ctx_setting?: "hardware" | "model"
+  programs: { name: string; mib: number }[]
+}

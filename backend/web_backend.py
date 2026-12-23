@@ -388,6 +388,8 @@ class ConvWriter:
         if kind == "status":
             self.status = d.get("text", "")
             BUS.send({"t": "status", "conv": self.conv["id"], "text": self.status})
+        elif kind == "slow_model":                 # too little free GPU memory: the window explains (SlowModelDialog)
+            BUS.send({**d, "t": "slow_model", "conv": self.conv["id"]})
         elif kind == "stats":
             BUS.send({"t": "tps", "conv": self.conv["id"], "tps": round(float(d.get("tps", 0)), 1)})
         elif kind == "context":
@@ -664,7 +666,10 @@ class Run:
         try:
             target(self)
         except Exception as e:
-            self.writer.event("failed", {"text": f"{type(e).__name__}: {e}"})
+            if self.stop_evt.is_set():             # stopped while the model was loading or stuck: not a failure
+                self.writer.event("answer_end", {"text": "(stopped)"})
+            else:
+                self.writer.event("failed", {"text": f"{type(e).__name__}: {e}"})
         finally:
             with STORE.lock:
                 self.writer.finish_live()
@@ -1234,6 +1239,18 @@ def code_mtime():
     files = [f for f in os.listdir(APP_DIR) if f.endswith(".py")] + ["web_dist/index.html"]
     return max((os.path.getmtime(os.path.join(APP_DIR, f)) for f in files if os.path.exists(os.path.join(APP_DIR, f))),
                default=0)
+
+
+@routes.post("/api/model/reload")
+async def model_reload(req):
+    """Load the model afresh with the next message (the user freed graphics memory or chose a smaller context). Replies
+    in progress are stopped: on a model that doesn't fit they can hang for minutes, and Stop alone waits for them."""
+    import llama_local
+    runs = [r for r in list(HOST.runs.values()) if r.running() and r.kind != "remote"]
+    for r in runs:
+        HOST.stop(r.conv["id"])
+    await asyncio.to_thread(llama_local.end_now)
+    return J({"ok": True, "stopped": len(runs)})
 
 
 @routes.get("/api/build")

@@ -291,3 +291,16 @@ def diff(text, n, limit=None):
     out = [fill([("class:faint " + (st if st in ("class:add", "class:del") else ""), f"{no:>5} "), (st, sign + " " + body)], n, st)
            for st, no, sign, body in rows[:limit]]
     return out, max(0, len(rows) - len(out))
+
+
+def slow_model(e, brief=False):
+    """One sentence for the "slow_model" event: the model doesn't fit in the free graphics memory."""
+    gb = lambda mib: f"{(mib or 0) / 1024:.1f} GB"
+    if brief:                       # the status row: one line
+        return ("Slow replies: the model is larger than the graphics card's memory" if e.get("reason") != "memory" else
+                f"Slow replies: {gb(e.get('free_mib'))} graphics memory free, {gb(e.get('need_mib'))} needed")
+    if e.get("reason") != "memory":
+        return "Replies will be much slower: this model is larger than the graphics card's memory, so part of it runs on the processor."
+    top = [p["name"] for p in e.get("programs") or [] if p["name"] != "Windows desktop"][:3]
+    return (f"Replies will be much slower: the model needs {gb(e.get('need_mib'))} of graphics memory and only "
+            f"{gb(e.get('free_mib'))} is free." + (f" Close programs ({', '.join(top)}), then run: zazen restart" if top else ""))

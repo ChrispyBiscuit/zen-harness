@@ -20,6 +20,7 @@ import { MeterBar } from "@/components/MeterBar"
 import { CodeIndexChip } from "@/components/CodeIndex"
 import { UpdateChip } from "@/components/UpdateChip"
 import { ConsentCenter } from "@/components/ConsentDialog"
+import { SlowModelDialog } from "@/components/SlowModelDialog"
 import { Decode } from "@/components/Decode"
 import { RefractFilter } from "@/components/Lens"
 import { InkRing } from "@/components/Logo"
@@ -374,6 +375,7 @@ export default function App() {
       <HelpDialog />
       <WelcomeDialog />
       <ConsentCenter />
+      <SlowModelDialog />
       <Clip />
       <Toaster theme="dark" position="bottom-right" richColors closeButton />
     </TooltipProvider>

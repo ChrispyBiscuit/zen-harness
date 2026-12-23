@@ -14,6 +14,7 @@ import time
 import cli_core
 import cli_help
 import cli_manage
+import cli_text
 import osproc
 import paths
 from cli_core import (DENIED, FAILED, INTERRUPTED, NOT_RUNNING, OK, TTY, USAGE, Fail, bold, call, confirm, dim, ensure_up,
@@ -168,6 +169,8 @@ async def _turn(text, conv_id, yes=False, as_json=False, files=(), mode="agent",
                         for i, m in sorted((int(k), v) for k, v in ev["upd"].items()):
                             t.message(i, m)
                         await t.approvals(s, cid, ev["upd"].values())
+                    elif ev.get("t") == "slow_model" and ev.get("conv") == cid:
+                        print(yellow(cli_text.slow_model(ev)), file=sys.stderr, flush=True)
                     elif ev.get("t") == "approval" and ev.get("conv") != cid:
                         async with s.get(f"/api/conv/{ev['conv']}") as r:       # a sub-task of this chat asks
                             sub = await r.json() if r.status == 200 else {}

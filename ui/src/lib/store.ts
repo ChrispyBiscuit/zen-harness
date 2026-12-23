@@ -25,6 +25,7 @@ type State = {
   panel: Panel
   files: string[]
   activeFile: string | null
+  slowModel: import("./types").SlowModel | null
   settingsOpen: boolean
   sidebarOpen: boolean
   expanded: Record<string, boolean>
@@ -62,6 +63,7 @@ export const useApp = create<State>((set, get) => ({
   panel: { open: false, tab: "checklist" },
   files: [],
   activeFile: null,
+  slowModel: null,
   settingsOpen: false,
   sidebarOpen: true,
   expanded: {},
@@ -183,6 +185,9 @@ export function applyEvent(m: any) {
     }
     case "status":
       useApp.setState({ status: { ...st.status, [m.conv]: m.text } })
+      break
+    case "slow_model":               // too little free graphics memory: SlowModelDialog says why
+      useApp.setState({ slowModel: m })
       break
     case "sys":
       useApp.setState({ sys: m })

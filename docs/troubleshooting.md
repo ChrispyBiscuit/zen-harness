@@ -16,8 +16,11 @@ Something else is using port 8765. Close other copies of Zazen, or change the po
 - **Out of memory / "bad allocation"** — the model plus its context is too big. In Settings → Models choose a smaller
   context (e.g. 32K), a lighter KV cache (`q8_0`), or a smaller model/quantization. Mixture-of-experts models: raise
   **CPU expert layers**.
-- **Very slow (1–5 words/s) on a graphics card** — the model spilled out of video memory. Use a smaller context or
-  model. Close other GPU-heavy programs (games, browsers with many video tabs).
+- **Very slow (1–5 words/s) on a graphics card** — the model and its context didn't fit in the free video memory. The
+  app warns when this happens ("Replies will be much slower"), lists what is using the memory, and can switch to a
+  context that fits. Otherwise close GPU-heavy programs (games, browsers with many video tabs) and choose **Reload
+  model**, or set both cache precisions to 4-bit in Settings → Hardware: about twice the context fits (60K on an
+  8 GB card with Bonsai 2 27B), but answers may be less accurate.
 - **"The GPU runtime for this PC isn't installed yet"** — run setup: Settings → Hardware → **Set up for this PC**.
 - **Setup says no runtime can use your card** — update the graphics driver (NVIDIA: CUDA 12 support; AMD: Adrenalin;
   Intel: Arc driver), then **Detect again**. You can also pick **Vulkan** in Settings → Hardware → Runtime: it works

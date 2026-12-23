@@ -1884,7 +1884,7 @@ class AgentEngine:
             # kept so a later turn can start the server again if it died (crash, OOM, killed): the chat otherwise
             # got "connection refused" on every message until the app restarted
             self._llama_ensure = lambda: llama_local.ensure(*_ensure_args, lambda s: self.emit("status", text=s),
-                                                            **_ensure_kw)
+                                                            warn=self._warn_slow, **_ensure_kw)
             self.base = self._llama_ensure()
         elif be == "openai":
             self.base = (_provider(c) or {}).get("base") or "https://api.openai.com"
@@ -5838,6 +5838,16 @@ class AgentEngine:
         return (r["choices"][0]["message"]["content"] or "").strip(), {"model": model, "cost": round(cost, 4)}
 
     # ---------------------------------------------------------------- context
+    def _warn_slow(self, info):
+        """The model doesn't fit in the free GPU memory: tell the user why it will be slow (a dialog in the window).
+        Not for a mixture-of-experts model: its split is planned and fast."""
+        if not (getattr(self, "fit", None) or {}).get("moe"):
+            # where a smaller context is set: the hardware plan overrides the profile's own (hardware.apply)
+            info["ctx_setting"] = "hardware" if self.cfg.get("variants") and (self.cfg.get("hardware") or {}).get(
+                "auto", True) else "model"
+            self.emit("slow_model", **info)
+            _log({"slow_model": info, "conv": self.ctx.conv_id})
+
     def emit_context(self, used=None):
         """Context window fill for the top-bar gauge."""
         self.emit("context", used=int(used if used is not None else self._history_tokens()),
