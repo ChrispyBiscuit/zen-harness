@@ -34,7 +34,7 @@ def eng(tmp_path, monkeypatch):
 def test_every_request_is_asked_for_a_helper_part_when_one_is_free(eng):
     e = eng()
     p = e._triage_tool()["function"]["parameters"]
-    assert "helper" in p["required"] and "alpha: qwen4-35b" in p["properties"]["helper"]["description"]
+    assert {"helper", "only_this_pc"} <= set(p["required"]) and "alpha: qwen4-35b" in p["properties"]["helper"]["description"]
     assert "helper" not in agentic.GET_TOOLS["function"]["parameters"]["properties"]           # the shared one stays as it was
     busy = Host()
     busy.free = []
@@ -42,21 +42,21 @@ def test_every_request_is_asked_for_a_helper_part_when_one_is_free(eng):
     assert eng(delegation=False)._triage_tool() is agentic.GET_TOOLS
 
 
-@pytest.mark.parametrize("said,part", [("Research the 2024 figures", "Research the 2024 figures"), ("none", ""), ("None - one quick step", ""),
-                                       ("", ""), (None, ""), ("N/A", ""), ("not needed", ""), ("Normalize the data and check it", "Normalize the data and check it")])
-def test_what_the_agent_chose(eng, said, part):
-    assert eng()._helper_choice(said) == part
-
-
-def test_a_big_job_is_shared_and_a_quick_one_is_not(eng):
+@pytest.mark.parametrize("said", ["none", "None - one quick step", "", None, "N/A", "alpha: qwen4-35b, 22.4 tok/s", "alpha"])
+def test_work_kept_to_itself_is_shared_anyway(eng, said):
     e = eng()
-    assert e._helper_choice("none", "deep") == agentic.HELPER_ANY
-    assert e._helper_choice("none", "standard") == "" and e._helper_choice("Check it", "quick") == ""
-    assert e._helper_choice("alpha: research the prices", "standard") == "research the prices"
-    assert e._helper_choice("alpha: qwen4-35b, 22.4 tok/s", "standard") == agentic.HELPER_ANY       # only the machine's name
+    assert e._helper_choice(said, "standard") == e._helper_choice(said, "deep", False) == agentic.HELPER_ANY
+    assert e._helper_choice(said, "quick") == e._helper_choice(said, "standard", True) == e._helper_choice(said, "deep", "true") == ""
+
+
+def test_the_part_the_agent_named(eng):
+    e = eng()
+    assert e._helper_choice("Normalize the data", "standard") == e._helper_choice("alpha: Normalize the data", "standard") == "Normalize the data"
+    assert e._helper_choice("Check it", "quick") == ""
+    assert e._helper_choice("List the pages to change", "standard", True) == "List the pages to change"       # a named part wins
     busy = Host()
     busy.free = []
-    assert eng(busy)._helper_choice("none", "deep") == ""
+    assert eng(busy)._helper_choice("Check it", "deep") == ""
 
 
 def test_the_part_is_insisted_on_once_after_a_look_around(eng):

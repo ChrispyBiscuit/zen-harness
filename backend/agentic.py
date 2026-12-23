@@ -1436,14 +1436,18 @@ GET_TOOLS = {"type": "function", "function": {
         "required": ["why", "size", "depth", "plan", "think", "goal", "title", "fact_check", "workspace"]}}}
 
 # With a free helper machine, the same call also decides what the helper takes. Using one is the default: the field is
-# required, and "none" needs a reason in the request itself.
+# required and doesn't offer "none" (Bonsai 2 took that way out for 7 of 10 requests, a comparison of three products among
+# them): it says whether the work is about this PC itself, and _helper_choice decides.
+ONLY_HERE_FIELD = {"type": "boolean", "description":
+                   "true only when the whole request is about this computer itself: its settings, hardware, disk, programs or "
+                   "moving files around. false for research, comparing, planning, writing, code and documents (files can be sent)"}
 HELPER_FIELD = {"type": "string", "description":
                 "The part of this request to give to a helper agent, in one line that starts with a verb. A helper on another "
                 "machine is free right now ({who}) and using it is the default. It works at the same time as you, with its own "
                 "tools and web access; files it needs can be sent to it. Comparing or researching several things: give it some of them. "
                 "Building or fixing something: give it the tests, a review or a separate piece. Checking a document: give it the outside "
-                "facts to look up. Write 'none' only for a single quick step, or when every part must happen on this PC"}
-# a big job the model kept to itself: some part of it can always be shared or checked, so the agent picks one
+                "facts to look up"}
+# work the model kept to itself: some part of it can always be shared or checked, so the agent picks one
 HELPER_ANY = "a part of this work that can be done separately; if there is none, an independent check of the result"
 HELPER_RULE = ("\n- Helper agents: other machines are paired with this one. Whenever a helper could plausibly speed the work up or improve "
                "it, use one: call delegate_task with machine='auto' early, before doing that part yourself, then keep working on "
@@ -2651,7 +2655,7 @@ class AgentEngine:
                 if repair_sent and self._check_level == "full":
                     self._check_level = "light"       # the repair already targets the flagged details
                 self._last_check_level = self._check_level      # "continue" turns keep the task's level
-                self._helper_part = self._helper_choice(a.get("helper"), size)
+                self._helper_part = self._helper_choice(a.get("helper"), size, a.get("only_this_pc"))
                 if a.get("goal") and self.cfg.get("interpret_first", False):    # the "understand the request" setting
                     self._apply_interpretation(a, getattr(self, "_lean_t0", None))
             except (ValueError, KeyError, IndexError, AttributeError):
@@ -2795,6 +2799,8 @@ class AgentEngine:
                 + (sorted(self._helper_tools()) if self.reg is not None else []))
 
     # ---- helper agents on paired machines: used by default (the user's rule, 2026-12-23)
+    _helpers, _helper_part, _helper_refusals, _helper_seen = (), "", 0, 0
+
     def _helper_tools(self):
         """Offered from the first step when this machine has children, reachable or not: the tool list stays fixed."""
         if self.reg is None or "delegate_task" not in self.reg.by_name or not at._has_machines(self.ctx):
@@ -2816,11 +2822,12 @@ class AgentEngine:
             return GET_TOOLS
         tool = copy.deepcopy(GET_TOOLS)
         p = tool["function"]["parameters"]
+        p["properties"]["only_this_pc"] = ONLY_HERE_FIELD
         p["properties"]["helper"] = dict(HELPER_FIELD, description=HELPER_FIELD["description"].replace("{who}", "; ".join(self._helpers)))
-        p["required"] = p["required"] + ["helper"]
+        p["required"] = p["required"] + ["only_this_pc", "helper"]
         return tool
 
-    def _helper_choice(self, raw, size=""):
+    def _helper_choice(self, raw, size="", only_here=False):
         """The part for the helper, from the triage call; "" = work alone."""
         said = " ".join(str(raw or "").split())
         for who in self._helpers:                     # "alpha: research …" -> "research …"; only the machine's name -> no part named
@@ -2829,11 +2836,11 @@ class AgentEngine:
         if not self._helpers or size == "quick":
             part = ""
         elif re.match(r"(none|no|nothing|n/?a|null|false|not)\b", said, re.I) or not said:
-            part = HELPER_ANY if size == "deep" or (raw and not said) else ""
+            part = "" if str(only_here).lower() == "true" else HELPER_ANY
         else:
             part = said[:400]
         if self._helpers:
-            _log({"helper": part or "none", "said": said[:200], "free": self._helpers, "conv": self.ctx.conv_id})
+            _log({"helper": part or "none", "said": said[:200], "only_here": only_here, "free": self._helpers, "conv": self.ctx.conv_id})
         return part
 
     def _note_helper(self):
