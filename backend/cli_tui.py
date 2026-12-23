@@ -19,30 +19,69 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition, has_completions
 from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import (BufferControl, ConditionalContainer, Float, FloatContainer, FormattedTextControl, HSplit, Layout,
-                                   UIContent, UIControl, VSplit, Window)
-from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.layout import (BufferControl, ConditionalContainer, FormattedTextControl, HSplit, Layout, UIContent, UIControl,
+                                   VSplit, Window)
 from prompt_toolkit.layout.processors import AfterInput, ConditionalProcessor
 from prompt_toolkit.mouse_events import MouseEventType
+from prompt_toolkit.output.color_depth import ColorDepth
+from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.styles import Style
 
 import osproc
 import paths
 from cli_text import clean, cut, diff, fill, markdown, width, wrap
 
-# the app's dark theme (ui/src/index.css), as hex
-BG, S1, S2, S3, LINE, FG, MUTED, FAINT = "#0e0e10", "#161719", "#1c1e21", "#26282c", "#34363b", "#eaebed", "#8f9299", "#6f727a"
 OK_, WARN, BAD, INFO = "#4ac680", "#f1b04a", "#f75c61", "#5baae6"
-STYLE = Style.from_dict({
-    "": f"bg:{BG} {FG}", "text": FG, "strong": "bold", "muted": MUTED, "faint": FAINT, "line": LINE, "head": f"bold {FG}",
-    "code": f"bg:{S2} {FG}", "link": f"underline {INFO}", "ok": OK_, "warn": WARN, "bad": BAD, "info": INFO,
-    "user": f"bg:{S2} {FG}", "add": f"bg:#12251b {OK_}", "del": f"bg:#2a1518 {BAD}",
-    "hl.dim": FAINT, "hl.str": "#a5c9a1", "hl.num": "#d9b27c", "hl.key": "#8fb8e8", "hl.name": "#d6d8dc bold",
-    "button": f"bg:{S3} {FG}", "button.on": f"bg:{FG} {BG} bold", "sel": f"bg:{S3} {FG}", "panel": f"bg:{S1}", "scr": INFO,
-    "completion-menu": f"bg:{S1} {MUTED}", "completion-menu.completion": f"bg:{S1} {FG}",
-    "completion-menu.completion.current": f"bg:{S3} {FG} bold noreverse", "completion-menu.meta.completion": f"bg:{S1} {FAINT}",
-    "completion-menu.meta.completion.current": f"bg:{S3} {MUTED}", "scrollbar.background": f"bg:{S1}", "scrollbar.button": f"bg:{S3}",
-})
+
+
+def look(full=True, paint=True):
+    """The app's dark theme (ui/src/index.css). full: the terminal shows every colour; otherwise greys and tints from the 256
+    it has, as rounding the real ones would make different surfaces the same. paint: draw the background too, all of it."""
+    BG, S1, S2, S3, LINE, FG, MUTED, FAINT = ("#0e0e10", "#161719", "#1c1e21", "#2a2c31", "#34363b", "#eaebed", "#a0a3aa", "#7d8088") if full \
+        else ("#121212", "#1c1c1c", "#262626", "#3a3a3a", "#444444", "#eeeeee", "#a8a8a8", "#808080")
+    add, gone = ("bg:#12251b ", "bg:#2a1518 ") if full else (f"bg:{S1} ", f"bg:{S1} ")
+    return Style.from_dict({
+        "": FG, "screen": f"bg:{BG} {FG}" if paint else FG, "text": FG, "strong": "bold", "muted": MUTED, "faint": FAINT, "line": LINE,
+        "head": f"bold {FG}", "code": f"bg:{S2} {FG}", "link": f"underline {INFO}", "ok": OK_, "warn": WARN, "bad": BAD, "info": INFO,
+        "user": f"bg:{S2} {FG}", "add": add + OK_, "del": gone + BAD, "scr": INFO,
+        "hl.dim": FAINT, "hl.str": "#a5c9a1", "hl.num": "#d9b27c", "hl.key": "#8fb8e8", "hl.name": f"bold {FG}",
+        "button": f"bg:{S3} {FG}", "button.on": f"bg:{FG} {BG} bold", "sel": f"bg:{S3} {FG}", "panel": f"bg:{S1}"})
+
+
+def probe():
+    """Ask the terminal: (does it show every colour?, its background as (r, g, b) or None). The last question is one every
+    terminal answers, so a terminal that ignores the others costs no waiting."""
+    full = os.name == "nt" or os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+    if os.name == "nt" or os.environ.get("TERM", "").startswith(("linux", "screen")):
+        return full, None
+    import select
+    import termios
+    import tty
+    fd, got = sys.stdin.fileno(), b""
+    was = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        os.write(sys.stdout.fileno(), b"\x1b]11;?\x1b\\\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m\x1b[c")
+        end = time.time() + 1
+        while not re.search(rb"\x1b\[\?[\d;]*c", got) and time.time() < end:
+            if select.select([fd], [], [], 0.05)[0]:
+                more = os.read(fd, 4096)
+                if not more:
+                    break
+                got += more
+    except OSError:
+        pass
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, was)
+    return answers(got, full)
+
+
+def answers(got, full=False):
+    bg = re.search(rb"\]11;rgba?:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)", got)
+    return (full or bool(re.search(rb"48[:;]2[:;]+1[:;]2[:;]3", got)),
+            tuple(int(x, 16) * 255 // (16 ** len(x) - 1) for x in bg.groups()) if bg else None)
+
+
 COMMANDS = [("/new", "start a new chat"), ("/chats", "open another chat"), ("/model", "choose the model"),
             ("/effort", "how much it may think"), ("/permissions", "what it may do without asking"), ("/attach", "send a file along: /attach PATH"),
             ("/stop", "stop the current task"), ("/copy", "copy the last answer"), ("/details", "show or fold every step"),
@@ -59,6 +98,9 @@ SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 GLYPHS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghkmnpqrstuvwxyz0123456789@%&?ΔΘΛΞΣΦΨΩλμπψ"
 STILL = os.environ.get("ZAZEN_MOTION", "").lower() in ("off", "0", "no", "false")
 GUARD = 0.7      # seconds without a key before a new approval card listens: someone typing must not approve by accident
+SPLIT = 0.15     # over a slow line an Esc sequence can arrive in two parts: what follows an Esc this fast belongs to it
+MOUSE = re.compile(r"\[<\d+;\d+;\d+[Mm]")
+OPENED, CLOSED = "  ▾", "  ▸"
 HELP = """## Keys
 
 | Key | What it does |
@@ -72,7 +114,7 @@ HELP = """## Keys
 | Ctrl+T | show or fold the thinking |
 | Ctrl+D | leave; a running task goes on |
 
-Click a line with › to open just that one. To select text with the mouse, hold Shift.
+Click a line with ▸ to open just that one; buttons and lists can be clicked too. To select text with the mouse, hold Shift.
 
 ## Commands
 
@@ -175,6 +217,23 @@ class Transcript(UIControl):
             return NotImplemented
 
 
+class Clicks(FormattedTextControl):
+    """Text with places to click: spots() -> [(line, from column, to column, what to do)]. The wheel scrolls the chat."""
+
+    def __init__(self, text, ui, spots):
+        super().__init__(text)
+        self.ui, self.spots = ui, spots
+
+    def mouse_handler(self, e):
+        if e.event_type in (MouseEventType.SCROLL_UP, MouseEventType.SCROLL_DOWN):
+            return self.ui.view.mouse_handler(e)
+        if e.event_type == MouseEventType.MOUSE_UP:
+            for row, a, b, do in self.spots():
+                if row == e.position.y and a <= e.position.x < b:
+                    return do()
+        return NotImplemented
+
+
 class Picker:
     """A list to choose from, filtered as you type."""
 
@@ -189,7 +248,7 @@ class Picker:
 
 
 class UI:
-    def __init__(self, base_url, chat=None, thinking=True, input=None, output=None):
+    def __init__(self, base_url, chat=None, thinking=True, input=None, output=None, full=True, paint=True):
         self.base, self.cid = base_url, chat
         self.conv, self.threads, self.settings, self.models = None, [], {}, []
         self.status, self.tps, self.ctx = {}, {}, {}
@@ -199,16 +258,22 @@ class UI:
         self.picker, self.help, self.up, self.why, self.draft, self.sending = None, False, False, "", None, False
         self.started, self.quit_at = time.time(), 0
         self.session, self.busy = None, set()
+        self.esc, self.half, self.spots = None, 0, []
         self.view = Transcript(self)
         try:
             hist = FileHistory(paths.data("cli_history.txt"))
         except OSError:
             hist = InMemoryHistory()
-        self.input = Buffer(multiline=True, completer=Commands(), complete_while_typing=True, history=hist)
-        self.filter = Buffer(multiline=False, on_text_changed=lambda _b: setattr(self.picker, "at", 0) if self.picker else None)
-        self.app = Application(layout=self.layout(), key_bindings=self.keys(), style=STYLE, full_screen=True, mouse_support=True,
+        self.input = Buffer(multiline=True, completer=Commands(), complete_while_typing=True, history=hist, on_text_changed=self.unsplit)
+        self.filter = Buffer(multiline=False, on_text_changed=self.filtered)
+        self.app = Application(layout=self.layout(), key_bindings=self.keys(), style=look(full, paint),
+                               color_depth=ColorDepth.from_env() or (ColorDepth.DEPTH_24_BIT if full else None), full_screen=True, mouse_support=True,
                                input=input, output=output, min_redraw_interval=0.04, enable_page_navigation_bindings=False)
-        self.app.ttimeoutlen = 0.05                         # Esc works at once
+        self.app.ttimeoutlen = self.app.timeoutlen = 0.1    # Esc works at once
+        if isinstance(self.app.output, Vt100_Output):       # clicks and the wheel, not every movement of the mouse
+            raw = self.app.output.write_raw
+            self.app.output.enable_mouse_support = lambda: raw("\x1b[?1000h\x1b[?1006h")
+            self.app.output.disable_mouse_support = lambda: raw("\x1b[?1006l\x1b[?1003l\x1b[?1000l")
 
     # ------------------------------------------------------------------------------------------------ what is shown
     def row(self):
@@ -239,17 +304,20 @@ class UI:
             AfterInput([("class:faint", "type to filter")]), Condition(lambda: not self.filter.text))]), height=1, style="class:panel")
         pick = HSplit([W(self.picker_head, height=1, style="class:panel"),
                        VSplit([Window(width=2, char=" ", style="class:panel"), self.w_filter]),
-                       W(self.picker_rows, height=lambda: min(14, max(1, len(self.picker.rows) if self.picker else 1)), style="class:panel"),
+                       Window(Clicks(self.picker_rows, self, lambda: self.spots), height=lambda: min(14, max(1, len(self.picker.rows) if self.picker else 1)), style="class:panel"),
                        W(lambda: [("class:faint", "  Enter choose   Esc close")], height=1, style="class:panel")])
         body = HSplit([
             W(self.header, height=1), W(lambda: [("class:line", "─" * self.cols())], height=1),
             VSplit([Window(width=2), Window(self.view), Window(width=2)]),
             ConditionalContainer(W(self.activity, height=1), Condition(lambda: self.running() or time.time() < self.toast_until)),
+            ConditionalContainer(Window(Clicks(self.menu_rows, self, lambda: self.spots), height=lambda: len(self.menu()), style="class:panel"),
+                                 idle & Condition(lambda: bool(self.menu()))),
             ConditionalContainer(composer, idle),
-            ConditionalContainer(W(self.card, dont_extend_height=True, height=lambda: self.card_height()), Condition(lambda: self.cards and not self.picker)),
+            ConditionalContainer(Window(Clicks(self.card, self, lambda: self.spots), dont_extend_height=True, height=lambda: self.card_height(), style="class:panel"),
+                                 Condition(lambda: self.cards and not self.picker)),
             ConditionalContainer(pick, Condition(lambda: bool(self.picker))),
-            W(self.footer, height=1)])
-        return Layout(FloatContainer(body, [Float(CompletionsMenu(max_height=8), xcursor=True, ycursor=True)]), focused_element=self.w_input)
+            W(self.footer, height=1)], style="class:screen")
+        return Layout(body, focused_element=self.w_input)
 
     def cols(self):
         return self.app.output.get_size().columns if hasattr(self, "app") else 80
@@ -263,7 +331,7 @@ class UI:
         return "Add a message; the agent reads it at its next step" if self.running() else f"Continue this on {far}…" if far \
             else "Ask a follow-up, or give the next task" if self.cid else "Give the agent a task…  (/ for commands)"
 
-    def bar(self, left, right, gap=1):
+    def bar(self, left, right, gap=2):
         n = self.cols() - gap
         left = cut(left, n - width(right) - 1) if n - width(right) > 12 else cut(left, n)
         room = n - width(left) - width(right)
@@ -272,7 +340,7 @@ class UI:
     def header(self):
         far = (self.conv or {}).get("machine") or {}
         title = one(self.row().get("title") or (self.conv or {}).get("title") or "New chat") if self.cid else "New chat"
-        return self.bar([("class:text", " ◯ "), ("class:muted", "Z A Z E N"), ("class:faint", "  /  "), ("class:head", title)],
+        return self.bar([("class:text", "  ◯ "), ("class:muted", "Z A Z E N"), ("class:faint", "  /  "), ("class:head", title)],
                         [("class:info", one(" · ".join(x for x in (far.get("name"), far.get("ran")) if x)))] if far else [])
 
     def activity(self):
@@ -281,7 +349,7 @@ class UI:
         text = "" if self.cards else one(self.status.get(self.cid) or "")
         spin = "●" if STILL else SPIN[int(time.time() * 10) % len(SPIN)]
         word = "Waiting for you" if self.cards else "Meditating"
-        return cut([("class:warn" if self.cards else "class:info", f"  {spin} "), ("class:muted", word), ("class:faint", f" · {text}" if text else "")], self.cols() - 1)
+        return cut([("class:warn" if self.cards else "class:info", f"  {spin} "), ("class:muted", word), ("class:faint", f" · {text}" if text else "")], self.cols() - 2)
 
     def composer_info(self):
         a = self.agent()
@@ -291,11 +359,11 @@ class UI:
                 ("class:warn" if tier == "auto" else "class:bad" if tier == "bypass" else "class:muted", name)]
         if self.atts:
             left = [("class:info", "  + " + ", ".join(base(p) for p in self.atts) + "  "), ("class:faint", "/attach again to remove")]
-        return self.bar(left, [("class:faint", "Enter send  Alt+Enter new line" if not self.running() else "Enter add  Esc stop")])
+        return self.bar(left, [("class:faint", "Enter send   Alt+Enter new line" if not self.running() else "Enter add   Esc stop")])
 
     def footer(self):
         far = (self.conv or {}).get("machine") or {}
-        out = [("class:muted", " " + one(far.get("ran") or far.get("name") or base(self.agent().get("model")) or "no model yet: zazen setup"))]
+        out = [("class:muted", "  " + one(far.get("ran") or far.get("name") or base(self.agent().get("model")) or "no model yet: zazen setup"))]
         c = self.ctx.get(self.cid) or (self.conv or {}).get("ctx") or {}
         if c.get("max"):
             f = min(1, c.get("used", 0) / c["max"])
@@ -310,7 +378,7 @@ class UI:
                 out += [("class:faint", "   " + span(max(0, time.time() - self.row()["run_started"])))]
         elsewhere = sum(1 for t in self.threads if t.get("waiting") and t["id"] != self.cid and t.get("parent") != self.cid)
         right = [("class:warn", f"{elsewhere} other chat{'s' * (elsewhere > 1)} waiting  ")] if elsewhere else []
-        return self.bar(out, right + ([("class:faint", "↓ End for the newest  ")] if not self.view.follow else []) + [("class:faint", "^O chats  ^E steps  /help")])
+        return self.bar(out, right + ([("class:faint", "↓ End: newest   ")] if not self.view.follow else []) + [("class:faint", "^O chats   ^E steps   /help")])
 
     def render(self, w):
         """The whole chat as [(line, key of what a click opens)]. A message is laid out again only when it changed."""
@@ -360,7 +428,7 @@ class UI:
         text = " · ".join([head] + [f"{n} {what}{'s' * (n != 1)}" for n, what in ((steps, "step"), (calls, "tool")) if n])
         mark, tone = ("●", "info") if now else ("✗", "bad") if bad else ("✓", "warn" if failed else "ok")
         return cut([(f"class:{tone}", mark + " "), ("class:muted", text)] + ([("class:warn", f"  {failed} failed")] if failed else [])
-                   + [("class:faint", "  ⌄" if shown else "  ›")], w)
+                   + [("class:faint", OPENED if shown else CLOSED)], w)
 
     def block(self, entry, w, seen, where, last=False):
         n, m = entry
@@ -395,7 +463,7 @@ class UI:
         if think:
             busy = live and not text.strip()
             shown = (key in self.open) != (self.thinking and (busy or self.details))
-            out.append(([("class:info" if busy else "class:faint", "∴ "), ("class:muted", "Thinking" if busy else "Reasoning"), ("class:faint", "  ⌄" if shown else "  ›")], key))
+            out.append(([("class:info" if busy else "class:faint", "∴ "), ("class:muted", "Thinking" if busy else "Reasoning"), ("class:faint", OPENED if shown else CLOSED)], key))
             if shown:
                 body = wrap([("class:faint", think)], w, [("class:line", "│ ")], [("class:line", "│ ")])
                 out += P(body[-10:] if busy else body)     # while it thinks, the newest lines are what matters
@@ -441,7 +509,7 @@ class UI:
             head, tone, more = "Task finished: " + one(m.get("title") or text), "ok", [text]
         else:
             return []
-        out = [(cut([(f"class:{tone}", "◇ "), ("class:muted", head)], w - 3) + ([("class:faint", "  ⌄" if shown else "  ›")] if any(more) else []), key)]
+        out = [(cut([(f"class:{tone}", "◇ "), ("class:muted", head)], w - 3) + ([("class:faint", OPENED if shown else CLOSED)] if any(more) else []), key)]
         if shown:
             out += [(ln, None) for t in more if t for ln in markdown(t, w)]
         return out + [([], None)]
@@ -472,8 +540,8 @@ class UI:
         else:
             what = t.get("desc") or ""
         mark, tone = ("!", "warn") if t.get("awaiting") else (("●", "info") if wait else ("✓", "ok") if t.get("ok") else ("✗", "bad"))
-        head = [(f"class:{tone}", mark + " "), ("class:text class:strong", one(label) + " "), ("class:muted", one(what))]
-        tail = [("class:faint", f"  {right}  " if right else "  ") if ty != "diff" else ("class:muted", f"  {right}  "), ("class:faint", "⌄" if opened else "›")]
+        head = [(f"class:{tone}", mark + " "), ("class:text class:strong", one(label)), ("class:muted", " " + one(what) if one(what) else "")]
+        tail = [("class:faint", f"  {right}  " if right else "  ") if ty != "diff" else ("class:muted", f"  {right}  "), ("class:faint", (OPENED if opened else CLOSED).strip())]
         out = [(cut(head, w - width(tail)) + tail, key)]
         inner = w - 2
         if ty == "diff" and (d.get("diff") or "").strip():
@@ -507,21 +575,24 @@ class UI:
         for warn in ap.get("warnings") or []:
             out += [ln for ln in wrap([("class:warn", clean(warn))], w, [("", "  ")], [("", "  ")])]
         out.append([])
-        ready, bar = self.ready(), []
-        for i, (_v, label, k) in enumerate(self.buttons(t)):
-            b = [("class:button.on" if i == self.choice and ready else "class:button", f" {label} "), ("class:faint", f" {k}   ")]
+        ready, bar, self.spots = self.ready(), [], []
+        for i, (v, label, k) in enumerate(self.buttons(t)):
+            on = i == self.choice and ready
+            b = [("class:button.on" if on else "class:button", f"{'›' if on else ' '}{label} "), ("class:faint", f" {k}   ")]
             if width(bar) + width(b) > w:
                 out.append(bar)
                 bar = []
+            x = width(bar) + 2                             # the frame: one line above, two columns to the left
+            self.spots.append((len(out) + 1, x, x + width(b[:1]), lambda v=v: self.app_task(self.decide(v)) if self.ready() else None))
             bar += b
         return out + [bar] + ([[("class:faint", f"{len(self.cards) - 1} more waiting")]] if len(self.cards) > 1 else [])
 
     def card(self):
         w = self.cols() - 4
-        frags = [("class:warn", "╭" + "─" * (w + 1) + "╮\n")]
+        frags = [("class:warn", "╭" + "─" * (w + 2) + "╮\n")]
         for ln in self.card_lines():
-            frags += [("class:warn", "│ ")] + fill(ln, w) + [("class:warn", "│\n")]
-        return frags + [("class:warn", "╰" + "─" * (w + 1) + "╯")]
+            frags += [("class:warn", "│ ")] + fill(ln, w) + [("class:warn", " │\n")]
+        return frags + [("class:warn", "╰" + "─" * (w + 2) + "╯")]
 
     def card_height(self):
         return len(self.card_lines()) + 2 if self.cards else 0
@@ -557,6 +628,40 @@ class UI:
             await self.load(self.cid)
 
     # ------------------------------------------------------------------------------------------------ keys
+    def on_esc(self, act):
+        """Act on Esc, unless more follows so fast that it was the first part of a longer sequence."""
+        async def later():
+            await asyncio.sleep(SPLIT)
+            self.esc = None
+            act()
+            self.app.invalidate()
+        self.no_esc()
+        self.esc = self.app.create_background_task(later())
+
+    def no_esc(self):
+        if self.esc:
+            self.esc.cancel()
+            self.esc = None
+
+    def unsplit(self, buf):
+        """The rest of a split sequence arrives as if typed: it doesn't belong in the text, nor was its Esc a real one."""
+        at = buf.cursor_position
+        head, tail = buf.text[:at], buf.text[at:]
+        clean_ = MOUSE.sub("", head)
+        if self.esc and re.search(r"\[[<\d;?]*$", head):
+            self.no_esc()
+            self.half = time.time()
+        elif time.time() - self.half < 1:
+            clean_ = re.sub(r"\[[<\d;?]*[A-Za-z~]$", "", clean_)
+        if clean_ != head:
+            self.half = 0
+            buf.set_document(Document(clean_ + tail, len(clean_)), bypass_readonly=True)
+
+    def filtered(self, buf):
+        self.unsplit(buf)
+        if self.picker:
+            self.picker.at = 0
+
     def keys(self):
         kb = KeyBindings()
         card = Condition(lambda: bool(self.cards) and not self.picker)
@@ -594,14 +699,22 @@ class UI:
         def _(e):
             self.input.auto_down()
 
-        @kb.add("escape", filter=write)
-        def _(e):
-            if self.input.complete_state:
+        def leave():
+            if self.picker:
+                self.close_picker()
+            elif self.cards:
+                if self.ready():
+                    run(self.stop())
+            elif self.input.complete_state:
                 self.input.cancel_completion()
             elif self.help:
                 self.help = False
             elif self.running():
                 run(self.stop())
+
+        @kb.add("escape")
+        def _(e):
+            self.on_esc(leave)
 
         @kb.add("c-c")
         def _(e):
@@ -666,6 +779,8 @@ class UI:
 
         @kb.add("<any>", filter=card)
         def _(e):
+            if self.esc:
+                self.no_esc()
             hit = next((v for v, _l, k in self.buttons(self.cards[0][1]) if k == e.data.lower()), None)
             if armed() and hit:
                 run(self.decide(hit))
@@ -693,11 +808,6 @@ class UI:
         def _(e):
             self.view.scroll(1)
 
-        @kb.add("escape", filter=card)
-        def _(e):
-            if armed():
-                run(self.stop())
-
         # ---- a list to choose from
         @kb.add("up", filter=pick)
         def _(e):
@@ -709,17 +819,35 @@ class UI:
 
         @kb.add("enter", filter=pick)
         def _(e):
-            p, hits = self.picker, self.picker.hits(self.filter.text)
-            self.close_picker()
-            if hits:
-                run(p.pick(hits[min(p.at, len(hits) - 1)][0]))
-
-        @kb.add("escape", filter=pick)
-        def _(e):
-            self.close_picker()
+            self.take(self.picker.at)
         return kb
 
     # ------------------------------------------------------------------------------------------------ lists
+    def menu(self):
+        """What the text typed so far can be completed to: (its place, completion), the part of the list that fits."""
+        st = self.input.complete_state
+        if not st or not st.completions:
+            return []
+        first = max(0, min((st.complete_index or 0) - 4, len(st.completions) - 8))
+        return list(enumerate(st.completions))[first:first + 8]
+
+    def menu_rows(self):
+        st, out, self.spots = self.input.complete_state, [], []
+        rows = self.menu()
+        wide = max([width([("", one(c.display_text))]) for _i, c in rows] or [0])
+        for y, (i, c) in enumerate(rows):
+            s = "class:sel" if i == st.complete_index else ""
+            ln = fill([(s, "    "), (s + " class:text", one(c.display_text))], wide + 7, s) + [(s + " class:muted", one(c.display_meta_text))]
+            out += fill(ln, self.cols(), s) + [("", "\n")]
+            self.spots.append((y, 0, self.cols(), lambda c=c: self.input.apply_completion(c)))
+        return out[:-1]
+
+    def take(self, at):
+        p, hits = self.picker, self.picker.hits(self.filter.text)
+        self.close_picker()
+        if hits:
+            self.app_task(p.pick(hits[min(at, len(hits) - 1)][0]))
+
     def picker_head(self):
         return [("class:head", f"  {self.picker.title}")] if self.picker else []
 
@@ -727,6 +855,7 @@ class UI:
         if not self.picker:
             return []
         hits, w, out = self.picker.hits(self.filter.text), self.cols(), []
+        self.spots = [(i, 0, w, lambda i=i: self.take(first + i)) for i in range(min(14, len(hits)))]
         first = max(0, min(self.picker.at - 7, len(hits) - 14))
         for i, (v, text, detail) in enumerate(hits[first:first + 14], first):
             st = "class:sel" if i == self.picker.at else ""
@@ -971,6 +1100,9 @@ class UI:
 
     async def run(self):
         import aiohttp
+        if os.name != "nt":                                # ended from outside: still give the terminal back in order
+            import signal
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, lambda: self.app.exit() if self.app.is_running else None)
         async with aiohttp.ClientSession(self.base, timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)) as self.session:
             await self.app.run_async(pre_run=lambda: (self.app.create_background_task(self.feed()), self.app.create_background_task(self.tick())))
             if self.busy:
@@ -1002,6 +1134,7 @@ def usable():
 
 
 def main(port, chat=None, thinking=True):
-    ui = UI(f"http://127.0.0.1:{port}", chat, thinking)
+    full, bg = probe()
+    ui = UI(f"http://127.0.0.1:{port}", chat, thinking, full=full, paint=not bg or max(bg) > 0x18)     # near black already: leave it
     cid = asyncio.run(ui.run())
     return cid, bool(cid) and ui.running()

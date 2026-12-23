@@ -89,6 +89,20 @@ def screen(ui):
     return "\n".join("".join(s.data_buffer[y][x].char for x in range(Screen.size.columns)).rstrip() for y in range(Screen.size.rows)) if s else ""
 
 
+def bare(ui):
+    """Cells the program leaves to the terminal's own colours: they show as patches in another shade."""
+    s, look = ui.app.renderer._last_screen, ui.app.renderer._attrs_for_style
+    return [(y, x) for y in range(Screen.size.rows) for x in range(Screen.size.columns)
+            if x not in s.data_buffer[y] or not look[s.data_buffer[y][x].style].bgcolor]
+
+
+def click(ui, keys, text):
+    rows = screen(ui).split("\n")
+    y = next(i for i, ln in enumerate(rows) if text in ln)
+    at = f"{rows[y].index(text) + 2};{y + 1}"
+    keys.send_text(f"\x1b[<0;{at}M\x1b[<0;{at}m")
+
+
 async def sees(ui, text, secs=15, gone=False):
     end = time.time() + secs
     while time.time() < end:
@@ -111,7 +125,8 @@ async def main():
         task = asyncio.create_task(ui.run())
         await sees(ui, "What should we work on?")
         await sees(ui, "stub")
-        ok("opens with the welcome and the model")
+        assert not bare(ui), bare(ui)[:5]
+        ok("opens with the welcome and the model, every cell painted")
 
         keys.send_text("hello there\r")
         await sees(ui, "Heard hello there")
@@ -142,10 +157,20 @@ async def main():
         await sees(ui, "touch WRITE3.txt")
         await sees(ui, "Allow this?")
         await asyncio.sleep(0.9)
+        assert not bare(ui)
         keys.send_text("n")
         await sees(ui, "Heard WRITE2")
         assert GOT == ["once", "deny", "deny"], GOT
-        ok("approvals by key and by button; a key pressed too early does nothing")
+        keys.send_text("WRITE4\r")
+        await sees(ui, "touch WRITE4.txt")
+        await sees(ui, "Allow this?")
+        click(ui, keys, "Deny")                                # too early as well
+        await asyncio.sleep(0.9)
+        assert len(GOT) == 3
+        click(ui, keys, "Deny")
+        await sees(ui, "Heard WRITE4")
+        assert GOT == ["once", "deny", "deny", "deny"], GOT
+        ok("approvals by key, button and click; too early does nothing")
 
         keys.send_text("SUBTASK\r")
         await sees(ui, "asked by a sub-task")
@@ -162,17 +187,24 @@ async def main():
         keys.send_text("and this\r")
         await sees(ui, "sent while it was working")
         assert SAID == ["and this"]
-        keys.send_text("\x1b")
-        await sees(ui, "(stopped)")
+        keys.send_text("half")
+        for rest in ("[<35;41;8M", "[<35;37;6M", "[A"):          # sequences a slow line delivered in two parts
+            keys.send_text("\x1b")
+            await asyncio.sleep(0.16)
+            keys.send_text(rest)
+            await asyncio.sleep(0.4)
+        assert ui.running() and ui.input.text == "half", (ui.running(), ui.input.text)
+        keys.send_text("\x7f" * 4 + "\x1b")
+        await sees(ui, "(stopped)", 3)
         await sees(ui, "Esc stop", gone=True)
         ok("a message to a running task, and Esc stops it")
 
         before = screen(ui)
         keys.send_text("\x1b[5~\x1b[5~")
-        await sees(ui, "End for the newest")
+        await sees(ui, "End: newest")
         assert screen(ui) != before
         keys.send_text("\x1b[F")
-        await sees(ui, "End for the newest", gone=True)
+        await sees(ui, "End: newest", gone=True)
         keys.send_text("\x05")                                # every step
         await asyncio.sleep(0.3)
         for _ in range(9):
@@ -182,7 +214,7 @@ async def main():
             await asyncio.sleep(0.2)
         await sees(ui, "touch WRITE3.txt", 1)
         keys.send_text("\x05\x1b[F")
-        await sees(ui, "End for the newest", gone=True)
+        await sees(ui, "End: newest", gone=True)
         ok("scrolling, and folding the steps")
 
         first = ui.cid
@@ -200,6 +232,14 @@ async def main():
         keys.send_text("/chats\r")
         await sees(ui, "type to filter")
         await sees(ui, "running")
+        assert not bare(ui)
+        click(ui, keys, "New chat")
+        await sees(ui, "What should we work on?")
+        keys.send_text("/")
+        await sees(ui, "start a new chat")
+        assert not bare(ui)
+        keys.send_text("\x7f/chats\r")
+        await sees(ui, "type to filter")
         keys.send_text("SLOW two\r")
         await sees(ui, "Esc stop")
         assert ui.cid == second

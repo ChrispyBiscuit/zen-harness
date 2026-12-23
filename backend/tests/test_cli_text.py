@@ -52,3 +52,20 @@ def test_diff():
     rows, left = diff("--- a\n+++ b\n@@ -4,2 +4,2 @@\n same\n-old\n+new\n", 30)
     assert [r.split() for r in text(rows)] == [["4", "same"], ["5", "-", "old"], ["5", "+", "new"]] and left == 0
     assert diff("@@ -1 +1 @@\n" + "+x\n" * 9, 30, 4)[1] == 5
+
+
+def test_what_the_terminal_answers():
+    from cli_tui import answers
+    windows_terminal = b"\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1bP1$r0;48:2::1:2:3m\x1b\\\x1b[?61;4;6;7;14;21;22;23;24;28;32;42;52c"
+    assert answers(windows_terminal) == (True, (12, 12, 12))
+    assert answers(b"\x1b[?62;22c") == (False, None) and answers(b"") == (False, None) and answers(b"", True) == (True, None)
+    assert answers(b"\x1b]11;rgb:ff/ff/ff\x07\x1bP1$r48;2;1;2;3m\x1b\\\x1b[?1c") == (True, (255, 255, 255))
+    assert answers(b"\x1bP1$r0;48:5:16m\x1b\\\x1b[?1c")[0] is False              # rounded to one of its 256
+
+
+def test_surfaces_differ_in_both_looks():
+    from cli_tui import look
+    for full in (True, False):
+        st = look(full)
+        bg = [st.get_attrs_for_style_str(f"class:{c}").bgcolor for c in ("screen", "panel", "user", "sel")]
+        assert len(set(bg)) == 4 and not look(full, paint=False).get_attrs_for_style_str("class:screen").bgcolor
