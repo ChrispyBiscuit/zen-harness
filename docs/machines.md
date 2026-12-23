@@ -36,10 +36,17 @@ it work, answer its approvals, stop it, and write again to continue there. You c
 Your agent can do the same: ask it to hand part of a job to a machine and it uses `delegate_task` with that machine. It can
 send files along and copy the results back.
 
-**Helpers are the default.** You don't have to ask. When a child is free, your agent decides for every request which part a
-helper could do faster or better, hands it over at the start, and uses its report in the answer. Quick one-step requests and
-work that only concerns this computer it does alone. If the child is busy or off, it works alone too. A child set to **Ask
-first** still waits for your yes before commands and file changes. Turn this off with **Settings → Agent → Use helper agents**.
+**Helpers are the default.** You don't have to ask. When a child is free, Zazen gives it a part of your request at the start,
+while your agent works on the rest. You see the handover in the chat, and the child's report goes into the answer. If your
+agent is ready first, its draft stays on screen while it waits, for up to 3 minutes. A later report is added afterwards.
+
+- Your agent works alone on quick requests, on work that is only about this computer, and when the child is busy or off.
+- When the work needs files from this computer, your agent chooses which files to send and starts the helper itself.
+- The child gets the text of your request and its part of the work, not the rest of the chat.
+- If you approve actions yourself, you are asked before a helper starts. A child set to **Ask first** also waits for your yes
+  before commands and file changes.
+
+Turn this off with **Settings → Agent → Use helper agents**.
 
 **Let Zazen choose.** With two or more children there is **Send a task to any of them**; in a terminal the machine is `auto`.
 It takes a machine that is free, or else the one with the shortest line, and the model running there now. You can ask for the
