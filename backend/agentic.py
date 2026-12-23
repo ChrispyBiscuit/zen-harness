@@ -1438,10 +1438,13 @@ GET_TOOLS = {"type": "function", "function": {
 # With a free helper machine, the same call also decides what the helper takes. Using one is the default: the field is
 # required, and "none" needs a reason in the request itself.
 HELPER_FIELD = {"type": "string", "description":
-                "A helper agent on another machine is free: {who}. By default, use it. Name in one line the part it can do while you "
-                "work (research a sub-question, check or test something, draft a section, a second approach, an independent "
-                "check of the result). It has its own tools and web access, and sees only files that are sent to it. 'none' only when no part could "
-                "plausibly be done faster or better with help: a single quick step, or work that must happen on this PC"}
+                "The part of this request to give to a helper agent, in one line that starts with a verb. A helper on another "
+                "machine is free right now ({who}) and using it is the default. It works at the same time as you, with its own "
+                "tools and web access; files it needs can be sent to it. Comparing or researching several things: give it some of them. "
+                "Building or fixing something: give it the tests, a review or a separate piece. Checking a document: give it the outside "
+                "facts to look up. Write 'none' only for a single quick step, or when every part must happen on this PC"}
+# a big job the model kept to itself: some part of it can always be shared or checked, so the agent picks one
+HELPER_ANY = "a part of this work that can be done separately; if there is none, an independent check of the result"
 HELPER_RULE = ("\n- Helper agents: other machines are paired with this one. Whenever a helper could plausibly speed the work up or improve "
                "it, use one: call delegate_task with machine='auto' early, before doing that part yourself, then keep working on "
                "your own part. It can't see this chat or this PC: put everything it needs in 'task' and list the files it needs in "
@@ -2648,7 +2651,7 @@ class AgentEngine:
                 if repair_sent and self._check_level == "full":
                     self._check_level = "light"       # the repair already targets the flagged details
                 self._last_check_level = self._check_level      # "continue" turns keep the task's level
-                self._helper_part = self._helper_choice(a.get("helper"))
+                self._helper_part = self._helper_choice(a.get("helper"), size)
                 if a.get("goal") and self.cfg.get("interpret_first", False):    # the "understand the request" setting
                     self._apply_interpretation(a, getattr(self, "_lean_t0", None))
             except (ValueError, KeyError, IndexError, AttributeError):
@@ -2817,9 +2820,18 @@ class AgentEngine:
         p["required"] = p["required"] + ["helper"]
         return tool
 
-    def _helper_choice(self, said):
-        said = " ".join(str(said or "").split())
-        part = "" if not self._helpers or re.match(r"(none|no|nothing|n/?a|null|false|not)\b", said, re.I) else said[:400]
+    def _helper_choice(self, raw, size=""):
+        """The part for the helper, from the triage call; "" = work alone."""
+        said = " ".join(str(raw or "").split())
+        for who in self._helpers:                     # "alpha: research …" -> "research …"; only the machine's name -> no part named
+            name = who.partition(": ")[0]
+            said = said.replace(who, "").strip() if who in said else re.sub("^" + re.escape(name) + r"\s*[:,-]*\s*", "", said)
+        if not self._helpers or size == "quick":
+            part = ""
+        elif re.match(r"(none|no|nothing|n/?a|null|false|not)\b", said, re.I) or not said:
+            part = HELPER_ANY if size == "deep" or (raw and not said) else ""
+        else:
+            part = said[:400]
         if self._helpers:
             _log({"helper": part or "none", "said": said[:200], "free": self._helpers, "conv": self.ctx.conv_id})
         return part

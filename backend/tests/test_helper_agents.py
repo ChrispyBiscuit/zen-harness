@@ -48,6 +48,17 @@ def test_what_the_agent_chose(eng, said, part):
     assert eng()._helper_choice(said) == part
 
 
+def test_a_big_job_is_shared_and_a_quick_one_is_not(eng):
+    e = eng()
+    assert e._helper_choice("none", "deep") == agentic.HELPER_ANY
+    assert e._helper_choice("none", "standard") == "" and e._helper_choice("Check it", "quick") == ""
+    assert e._helper_choice("alpha: research the prices", "standard") == "research the prices"
+    assert e._helper_choice("alpha: qwen4-35b, 22.4 tok/s", "standard") == agentic.HELPER_ANY       # only the machine's name
+    busy = Host()
+    busy.free = []
+    assert eng(busy)._helper_choice("none", "deep") == ""
+
+
 def test_the_part_is_insisted_on_once_after_a_look_around(eng):
     e = eng()
     e._helper_part = "check the totals"
