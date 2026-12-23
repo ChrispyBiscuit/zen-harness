@@ -1011,7 +1011,9 @@ class Host:
                 pe = self.engines.get(parent["id"])
                 if unwatched and pe:
                     pe[0].notify(f"delegated task {tid} '{info.get('title', '')}' finished ({status}). "
-                                 f"Its report:\n{final[:4000]}")
+                                 f"Its report:\n{final[:4000]}"
+                                 + ("\n\nThat part is done: use the report, and don't look the same things up again. Check only what "
+                                    "looks wrong, do what is still missing, then answer." if status == "done" else ""))
                     if not self.running(parent["id"]) and STORE.settings["agent"].get("auto_continue", True):
                         self.start_agent(parent, "(A background task you delegated has finished. Continue with "
                                                  "the original request using its report.)")

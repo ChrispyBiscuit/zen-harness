@@ -2892,7 +2892,7 @@ class AgentEngine:
         _log({"helper_started": info["id"], "on": on, "part": part, "conv": self.ctx.conv_id})
         self._note_to_turn(f"A helper agent on {on} is already working on this (task {info['id']}): "
                            f"{part if part != HELPER_ANY else HELPER_ANY_BRIEF}\nDon't delegate that again. Do the rest with your own tools. "
-                           "Its report arrives here by itself; don't wait for it.")
+                           "Its report arrives here by itself; don't wait for it, and leave its part to it.")
 
     def _note_to_turn(self, note):
         m, note = self._turn_user_msg, f"\n\n{REMINDER_TAG}\n{note}\n</system-reminder>"
