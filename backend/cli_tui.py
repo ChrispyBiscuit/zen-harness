@@ -313,7 +313,7 @@ class UI:
             ConditionalContainer(Window(Clicks(self.menu_rows, self, lambda: self.spots), height=lambda: len(self.menu()), style="class:panel"),
                                  idle & Condition(lambda: bool(self.menu()))),
             ConditionalContainer(composer, idle),
-            ConditionalContainer(Window(Clicks(self.card, self, lambda: self.spots), dont_extend_height=True, height=lambda: self.card_height(), style="class:panel"),
+            ConditionalContainer(Window(Clicks(self.card, self, lambda: self.spots), dont_extend_height=True, height=lambda: self.card_height()),
                                  Condition(lambda: self.cards and not self.picker)),
             ConditionalContainer(pick, Condition(lambda: bool(self.picker))),
             W(self.footer, height=1)], style="class:screen")
@@ -591,7 +591,7 @@ class UI:
         w = self.cols() - 4
         frags = [("class:warn", "╭" + "─" * (w + 2) + "╮\n")]
         for ln in self.card_lines():
-            frags += [("class:warn", "│ ")] + fill(ln, w) + [("class:warn", " │\n")]
+            frags += [("class:warn", "│")] + [("class:panel " + s, x) for s, x in [("", " "), *fill(ln, w), ("", " ")]] + [("class:warn", "│\n")]
         return frags + [("class:warn", "╰" + "─" * (w + 2) + "╯")]
 
     def card_height(self):
