@@ -9,6 +9,8 @@ import json
 import os
 import re
 
+import osproc
+
 CRITICAL_FACTS = """A critical fact is a specific, checkable claim the user may rely on:
 - numbers: amounts, money, prices, salaries, percentages, counts, measurements;
 - dates and deadlines;
@@ -47,7 +49,7 @@ WRITE_TOOLS = {"write_file", "edit_file", "create_document", "artifact_create", 
 CALC_TOOLS = {"calculate", "python_sandbox", "python_host", "query_data"}
 _URL_RX = re.compile(r"https?://[^\s\]\)\"'<>|]+")
 _PAGE_HEAD_RX = re.compile(r"(?m)^URL: (https?://[^\s\]\)\"'<>|]+)")    # browser page header
-_SAVED_RX = re.compile(r"(?:saved at|full text:)\s+([A-Za-z]:[\\/][^\s\]]+?\.txt)")
+_SAVED_RX = re.compile(rf"(?:saved at|full text:)\s+({osproc.ABS_PATH}[^\s\]]+?\.txt)")
 _LABEL_RX = re.compile(r"\b(estimate[sd]?|estimated|approx(?:imately)?|roughly|unverified|not verified|could not "
                        r"verify|couldn'?t verify|assum(?:e|ption)|likely|probably|my (?:guess|view|assessment))\b", re.I)
 
@@ -138,7 +140,7 @@ def build_evidence(history):
         for i, mm in enumerate(heads):
             end = heads[i + 1].start() if i + 1 < len(heads) else len(blob)
             add(_url_key(mm.group(1)), blob[mm.start():end])
-        for p in re.findall(r"[A-Za-z]:[\\/][^\s\"'<>|]+\.\w{1,5}", text):
+        for p in re.findall(osproc.ABS_PATH + r"[^\s\"'<>|]+\.\w{1,5}", text):
             add(_norm_path(p), blob)
     return docs, "\n".join(user_parts), "\n".join(calc_parts)
 
@@ -204,7 +206,7 @@ def check(claims, history, draft):
             if _URL_RX.match(src):
                 k = _url_key(src)
                 doc = docs.get(k) or next((v for dk, v in docs.items() if dk != "*all*" and (dk.startswith(k) or k.startswith(dk))), None)
-            elif re.match(r"[A-Za-z]:[\\/]", src):
+            elif re.match(osproc.ABS_PATH, src):
                 doc = docs.get(_norm_path(src))
             if doc is None:
                 r["why"] = "the cited source was not read in this chat"
@@ -296,7 +298,7 @@ def future_dates(text, today=None):
 _MULT = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "mn": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
 _ANS_NUM_RX = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s*(?:k|m|mn|bn|b|thousand|million|billion)\b)?",
                          re.I)
-_STRIP_RX = re.compile(r"https?://\S+|\[[^\]]*\]\([^)]*\)|[A-Za-z]:[\\/][^\s)\"']+|`[^`]*`|```[\s\S]*?```|"
+_STRIP_RX = re.compile(r"https?://\S+|\[[^\]]*\]\([^)]*\)|" + osproc.ABS_PATH + r"[^\s)\"']+|`[^`]*`|```[\s\S]*?```|"
                        r"^\s*\d+[.)]\s|\[\d+\]|#\d[\d,]*\d|#\d", re.M)     # "#1,868" is a rank, not a figure
 _YEAR_CTX_RX = re.compile(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{0,2},?\s*$|"
                           r"\b(in|since|by|of|from|year|until|through|to|and|fy|q[1-4]|before|after|during)\s*$|[-–]\s*$",

@@ -56,7 +56,7 @@ class _Env:
 def _git(cwd, *args):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=env, timeout=60,
-                       creationflags=_NO_WINDOW)
+                       creationflags=_NO_WINDOW if os.name == "nt" else 0)
     assert p.returncode == 0, p.stderr
     return p.stdout.decode("utf-8", "replace")
 

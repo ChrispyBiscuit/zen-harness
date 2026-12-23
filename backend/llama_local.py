@@ -16,6 +16,8 @@ import threading
 import time
 import urllib.request
 
+import osproc
+
 PORT = 8099                      # preferred port; a free one is used if it is taken
 _lock = threading.Lock()
 # one server per slot: "main" (the agent's model) and "exec" (the small executor of the hybrid mode)
@@ -45,7 +47,7 @@ def _free_port(preferred):
 _job = None
 
 
-def bind_to_app(proc):
+def bind_to_job(proc):
     """Put a child process in a Windows job object that kills it when this app's process ends — however it ends
     (crash, taskkill /F, closed window). atexit/stop() only cover a clean exit. Its own children join the job too:
     a script a PowerShell command started dies with the app instead of outliving it (orphan python.exe after a
@@ -87,7 +89,8 @@ def bind_to_app(proc):
         pass
 
 
-_bind_to_app = bind_to_app
+# any system: this job object on Windows, a watcher process elsewhere (osproc.py)
+bind_to_app = _bind_to_app = osproc.bind_to_app
 
 
 def reap_orphans():
@@ -97,7 +100,7 @@ def reap_orphans():
     try:
         import psutil
         for p in psutil.process_iter(["name", "ppid", "create_time"]):
-            if (p.info["name"] or "").lower() != "llama-server.exe":
+            if (p.info["name"] or "").lower() != osproc.LLAMA_SERVER:
                 continue
             try:
                 parent = psutil.Process(p.info["ppid"])
@@ -112,6 +115,15 @@ def reap_orphans():
     except Exception:
         pass
     return killed
+
+
+def _server_env(exe_dir):
+    """llama-server's environment. Off Windows the loader doesn't look in the program's own folder: put it (its
+    ggml backends and the CUDA libraries beside it) on the library path."""
+    if os.name == "nt":
+        return None
+    old = os.environ.get("LD_LIBRARY_PATH")
+    return dict(os.environ, LD_LIBRARY_PATH=exe_dir + (os.pathsep + old if old else ""))
 
 
 def _state_dir():
@@ -131,12 +143,13 @@ def _kill_stale(slot="main"):
     try:
         with open(_pid_file(slot)) as f:
             pid = int(f.read().strip())
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                             capture_output=True, text=True, timeout=10,
-                             creationflags=0x08000000).stdout
-        if "llama-server" in out:
-            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=10,
-                           creationflags=0x08000000)
+        import psutil
+        try:
+            p = psutil.Process(pid)
+            if "llama-server" in (p.name() or "").lower():
+                p.kill()
+        except psutil.NoSuchProcess:
+            pass
         os.remove(_pid_file(slot))
     except Exception:
         pass
@@ -148,7 +161,7 @@ def llama_dir():
 
 
 def exe_path():
-    return os.path.join(llama_dir(), "llama-server.exe")
+    return os.path.join(llama_dir(), osproc.LLAMA_SERVER)
 
 
 def available():
@@ -353,6 +366,14 @@ def gguf_tensor_sizes(path):
 
 
 def system_ram_mib():
+    """(total, available) RAM in MiB; (0, 0) when it can't be read."""
+    if os.name != "nt":
+        try:
+            import psutil
+            m = psutil.virtual_memory()
+            return m.total // 1048576, m.available // 1048576
+        except Exception:
+            return 0, 0
     import ctypes
 
     class MS(ctypes.Structure):
@@ -446,7 +467,7 @@ def gpu_total_mib():
         pass
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout
+                             capture_output=True, text=True, timeout=10, creationflags=osproc.NO_WINDOW).stdout
         return int(out.strip().splitlines()[0])
     except Exception:
         return 0
@@ -712,7 +733,7 @@ def _free_vram_mib():
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10,
-                             creationflags=0x08000000).stdout
+                             creationflags=osproc.NO_WINDOW).stdout
         return int(out.strip().splitlines()[0])
     except Exception:
         return 0
@@ -737,8 +758,9 @@ def ensure(model_name, parallel=2, num_ctx=10000, status=lambda s: None, extra_a
         _stop_locked(slot)
         _kill_stale(slot)
         reap_orphans()
-        if not os.path.isfile(os.path.join(exe_dir, "llama-server.exe")):
-            raise RuntimeError(f"llama.cpp not found: put llama-server.exe in {exe_dir}")
+        if not os.path.isfile(os.path.join(exe_dir, osproc.LLAMA_SERVER)):
+            raise RuntimeError(f"llama.cpp not found: put {osproc.LLAMA_SERVER} in {exe_dir}"
+                               + ("" if os.name == "nt" else " (or run: zazen setup)"))
         blob = ollama_blob(model_name)
         status(f"Starting llama.cpp server for {model_name}…")
         _unload_ollama()
@@ -762,14 +784,15 @@ def ensure(model_name, parallel=2, num_ctx=10000, status=lambda s: None, extra_a
                  ["--fit", "on", "--fit-target", "1024", "--fit-ctx", str(ctx)] if big else ["-ngl", "99"])
         port = _free_port({"main": PORT, "exec": PORT + 1, "speech": PORT + 3, "gopher": PORT + 5, "test": PORT + 7}.get(slot, PORT + 4))
         st["port"] = port
-        cmd = [os.path.join(exe_dir, "llama-server.exe"), "-m", blob, "-c", str(ctx)] + place + [
+        cmd = [os.path.join(exe_dir, osproc.LLAMA_SERVER), "-m", blob, "-c", str(ctx)] + place + [
                "-fa", "on", "--port", str(port), "--host", "127.0.0.1",
                "--parallel", str(parallel)] + extra_args
-        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=exe_dir,
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=exe_dir, env=_server_env(exe_dir),
                                 # no console window; high priority for CPU servers: their threads work in lockstep,
                                 # so at normal priority any background program stalls every token (measured: 0.6 vs
                                 # 6.7 tok/s per worker under the same load)
-                                creationflags=0x08000000 | (0x00000080 if high_priority else 0))
+                                creationflags=(osproc.NO_WINDOW | (0x00000080 if high_priority else 0))
+                                if os.name == "nt" else 0)
         _bind_to_app(proc)
         st.update(proc=proc, key=key, log=log)
         try:

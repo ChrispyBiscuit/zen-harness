@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { ChecklistView, ProgressBar, latestChecklist, latestPlan, progress } from "./Checklist"
 import { Markdown } from "./Markdown"
 import { BrowserView } from "./BrowserView"
+import { reveal, revealLabel } from "@/lib/platform"
 import { api, previewUrl, rawUrl } from "@/lib/api"
 import { basename, dirname } from "@/lib/paths"
 import { useApp } from "@/lib/store"
@@ -204,7 +205,7 @@ export function FileView({ path }: { path: string }) {
         {kind === "text" && <Button size="xs" variant={dirty ? "default" : "ghost"} disabled={!dirty || saving} onClick={save}><Save /> Save</Button>}
         <Button size="icon-xs" variant="ghost" onClick={load} title="Reload" aria-label="Reload"><RefreshCw /></Button>
         <Button size="icon-xs" variant="ghost" onClick={() => api.open(path)} title="Open with the default app" aria-label="Open with the default app"><ExternalLink /></Button>
-        <Button size="icon-xs" variant="ghost" onClick={() => api.open(path, "reveal")} title="Show in Explorer" aria-label="Show in Explorer"><FolderOpen /></Button>
+        <Button size="icon-xs" variant="ghost" onClick={() => reveal(path)} title={revealLabel()} aria-label={revealLabel()}><FolderOpen /></Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto"
         onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save() } }}>

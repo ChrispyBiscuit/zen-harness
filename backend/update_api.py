@@ -43,7 +43,8 @@ def _restart():
         try:
             _ctx["before_exit"]()
         finally:
-            updater.restart_server(_ctx["port"], paths.role_command("server"), paths.APP_DIR)
+            updater.restart_server(_ctx["port"], paths.role_command("server" if os.name == "nt" else "headless"),
+                                   paths.APP_DIR)
             os._exit(0)
     threading.Thread(target=bye, daemon=True).start()
 

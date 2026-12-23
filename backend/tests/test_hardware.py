@@ -1,5 +1,6 @@
 """Hardware scaling (plans/hardware-scaling.md): any vendor's GPU picks the runtime, model file, context, cache and
 vision placement; settings override any of it."""
+import os
 import sys
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hardware
+import osproc
 import runtimes
 from agent_config import model_profile
 
@@ -90,7 +92,7 @@ def test_settings_set_by_hand_win_and_auto_off_leaves_the_profile(monkeypatch):
 
 
 def test_registry_sizes_and_vendors(monkeypatch):
-    monkeypatch.setattr(hardware, "_registry_gpus", lambda: [
+    monkeypatch.setattr(hardware, "_registry_gpus" if os.name == "nt" else "_linux_gpus", lambda: [
         {"vendor": "intel", "name": "Intel(R) Arc(TM) A770 Graphics", "vram_mib": 16384, "driver": "", "device_id": "",
          "integrated": False},
         {"vendor": "intel", "name": "Intel(R) UHD Graphics", "vram_mib": 128, "driver": "", "device_id": "",
@@ -103,8 +105,9 @@ def test_registry_sizes_and_vendors(monkeypatch):
 
 def test_runtime_assets_are_pinned_with_checksums():
     for backend, assets in runtimes.ASSETS.items():
-        assert assets and all(len(sha) == 64 and size > 1_000_000 for _f, size, sha in assets), backend
-    assert runtimes.ASSETS["sycl"][0][0].endswith("cpu-x64.zip")             # SYCL overlays the CPU package
+        assert assets and all(len(sha) == 64 and size > 500_000 for _f, size, sha in assets), backend
+    if os.name == "nt":                                                      # Linux: one complete package
+        assert runtimes.ASSETS["sycl"][0][0] == runtimes.ASSETS["cpu"][0][0]     # SYCL overlays the CPU package
     for v in PROF["variants"]:
         assert len(v["sha256"]) == 64 and v["bytes"] > 5_000_000_000
 
@@ -124,7 +127,7 @@ def test_the_engine_applies_the_plan_and_keeps_an_existing_cuda_build(tmp_path, 
     from offline_suite import engine
     own = tmp_path / "llama.cpp-prism"
     own.mkdir()
-    (own / "llama-server.exe").write_text("")
+    (own / osproc.LLAMA_SERVER).write_text("")
     g = gpu("nvidia", 8, "NVIDIA GeForce RTX 3070 Laptop GPU")
     monkeypatch.setattr(hardware, "primary", lambda hw=None: g)
     monkeypatch.setattr(runtimes, "installed", lambda b: False)

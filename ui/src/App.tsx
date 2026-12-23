@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react"
-import { BookOpen, CircleHelp, Cpu, Info, LayoutGrid, PanelLeftOpen, Plug, Scale, Settings2, WifiOff } from "lucide-react"
+import { Network, BookOpen, CircleHelp, Cpu, Info, LayoutGrid, PanelLeftOpen, Plug, Scale, Settings2, WifiOff } from "lucide-react"
 import { filesIn } from "@/components/ArtifactsPanel"
 import { latestChecklist } from "@/components/Checklist"
 import { Toaster } from "sonner"
@@ -132,7 +132,7 @@ function StatusBar() {
   // on llama.cpp every mode runs on the agent's model; otherwise chat and speech have their own
   const shared = (a?.backend || "llama") === "llama"
   const agentModel = a?.model?.split(/[\\/]/).pop()?.replace(/\.gguf$/i, "")
-  const model = mode === "speech" ? `Speech mode · ${shared ? agentModel : (settings?.ui as any)?.speech_model || "qwen3:1.7b"}`
+  const model = conv?.machine ? conv.machine.ran || conv.machine.name : mode === "speech" ? `Speech mode · ${shared ? agentModel : (settings?.ui as any)?.speech_model || "qwen3:1.7b"}`
     : mode === "chat" && !shared ? settings?.ui.chat_model
     : agentModel
   return (
@@ -145,7 +145,7 @@ function StatusBar() {
       <span className="flex min-w-0 items-center gap-2" title="Model · context window · how full this chat's context is">
         <Cpu className="size-3.5 shrink-0 text-faint" />
         <span className="mono hidden min-w-0 truncate text-foreground/80 @xl:inline"><Decode text={model || ""} ms={320} /></span>
-        {mode !== "chat" && a && <span className="mono shrink-0 text-faint">{Math.round(configuredCtx(a) / 1024)}k</span>}
+        {mode !== "chat" && a && !conv?.machine && <span className="mono shrink-0 text-faint">{Math.round(configuredCtx(a) / 1024)}k</span>}
         <ContextGauge />
       </span>
       <div className="flex-1" />
@@ -222,6 +222,11 @@ function TopBar() {
     <TitleBar>
       <span aria-hidden="true" className="shrink-0 text-faint">/</span>
       <div className="min-w-0 flex-1 truncate text-ui font-medium" title={current ? title : undefined}>{title}</div>
+      {conv?.machine && (
+        <span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground" title="This chat's agent works on that machine, with its files and its model">
+          <Network className="size-3.5" /> {conv.machine.name}{conv.machine.ran ? ` · ${conv.machine.ran.split(/[\\/]/).pop()}` : ""}
+        </span>
+      )}
       {!connected && <span className="flex items-center gap-1 text-caption text-destructive"><WifiOff className="size-3.5" /> reconnecting</span>}
       <Tooltip>
         <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={() => { if (confirm("Reset the panel layout to the default?")) resetLayout() }} aria-label="Reset panel layout" />}>

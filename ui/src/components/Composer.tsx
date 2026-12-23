@@ -44,7 +44,8 @@ export function Composer() {
   const speakingNow = useApp((s) => !!(s as any).speaking)
   const ta = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const mode = settings?.ui.mode ?? "agent"
+  const far = useApp((s) => (s.current ? s.convs[s.current]?.machine?.name : undefined))
+  const mode = far ? "agent" : settings?.ui.mode ?? "agent"
   const plan = !!settings?.agent.plan_mode
   const effort = String((settings?.agent as any)?.effort || LEGACY_EFFORT[String(settings?.agent.think_level || "")] || "auto")
   // ---- voice input: click-to-talk, and hands-free conversation in speech mode
@@ -256,7 +257,7 @@ export function Composer() {
           }}
           rows={1}
           placeholder={running ? (mode === "agent" ? "Add a message for the agent — it reads it at the next step" : "Waiting for the reply…")
-            : mode === "agent" ? "Give the agent a task…  (type / for commands)" : mode === "speech" ? "Ask out loud… (answers are verified with search and read aloud)" : "Ask anything…"}
+            : far ? `Continue this on ${far}…` : mode === "agent" ? "Give the agent a task…  (type / for commands)" : mode === "speech" ? "Ask out loud… (answers are verified with search and read aloud)" : "Ask anything…"}
           className="block max-h-[260px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-chat leading-relaxed outline-none placeholder:text-faint"
         />
         <div className="@container flex items-center gap-1 px-2 pb-2">
@@ -348,19 +349,19 @@ export function Composer() {
             )
           })()}
           {mode === "agent" && (() => {
-            const verify = (settings?.agent as any)?.verify !== false
+            const verify = (settings?.agent as any)?.verify === true
             return (
               <Tooltip>
                 <TooltipTrigger render={
-                  <button onClick={() => saveSettings({ agent: { verify: !verify } as any })} aria-pressed={verify}
+                  <button onClick={() => saveSettings({ agent: { verify: !verify } as any })} aria-pressed={verify} aria-label="Intensive Fact Verification"
                     className={"ml-0.5 flex shrink-0 items-center gap-1 rounded-lg px-1.5 @2xl:ml-1 @2xl:px-2 py-1 text-caption transition-colors hover:bg-surface-2 " +
-                      (verify ? "text-muted-foreground hover:text-foreground" : "text-warning")} />}>
+                      (verify ? "text-foreground" : "text-muted-foreground hover:text-foreground")} />}>
                   {verify ? <ShieldCheck className="size-3.5" /> : <ShieldOff className="size-3.5" />}
-                  <span className="hidden whitespace-nowrap @2xl:inline">{verify ? "Verify" : "No checks"}</span>
+                  <span className="hidden whitespace-nowrap @2xl:inline">Intensive Fact Verification{verify ? "" : ": off"}</span>
                 </TooltipTrigger>
                 <TooltipContent>{verify
-                  ? "On: every message gets a background search, and answers are checked against sources (claims, figures) — slower, sometimes a redraft. Click to turn off."
-                  : "Off: no background research and no answer checks — the first answer goes out as written. Fastest; facts are not verified. Click to turn on."}</TooltipContent>
+                  ? "Intensive Fact Verification is on: every message gets a background search, and answers are checked against sources (claims, figures) — slower, sometimes a redraft. Click to turn off."
+                  : "Intensive Fact Verification is off: no background research and no answer checks — the first answer goes out as written. Fastest; facts are not verified. Click to turn on."}</TooltipContent>
               </Tooltip>
             )
           })()}

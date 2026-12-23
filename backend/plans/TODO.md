@@ -2,6 +2,37 @@
 
 Items the user has queued for later. Newest first.
 
+## Test and optimize the harness; it may be over-fitted to Bonsai 2 app builds (queued 2026-12-22; not started)
+
+The user's concern: the agent's rules were tuned while Ternary Bonsai 2 built apps, and may now cost time or quality on
+other models and other kinds of work.
+
+**Evidence so far** (Qwen4-35B-A3B on the Linux server, two small tasks, so a lead and not a measurement):
+
+- A two-line bug fix in a 3-file project was done and its tests passed. The final answer was then sent back with "build
+  deliverables missing", asking for a README and a test file. `_build_deliverables_missing` (agentic.py) treats any folder
+  where code was edited as a new software build.
+- A one-file command-line program with 9 passing tests was sent back twice ("software not behaviour-tested", "build
+  deliverables missing"). 271 s in all, about 7 model turns.
+- agentic.py has 31 places that withdraw an answer already written. Many rules name one run as their reason (bonsai1, 2, 8,
+  9, "a 35B").
+- `THINK_BUDGET_MESSAGE` cut Qwen4's thinking off in the middle of a sentence on several turns.
+
+**Plan**
+
+1. Fixed task set, not only app builds: bug fix, small edit, new small program, larger app, question about a codebase,
+   research, data and documents, server administration. Reuse evals/ (battery, standard, agent_eval) where they fit.
+2. Models: Bonsai 2 27B, Bonsai 2.5 27B, Qwen4-35B-A3B, one small model (9B or 4B). Several runs each; results vary.
+3. Record per run: solved or not (checked by code, not by the model), time, model turns, tokens, answers withdrawn and
+   which rule did it, turns spent after the task was already solved.
+4. Compare the full harness with a lean one, then switch rules off one at a time. Each rule needs its own switch first.
+5. Decide per rule: keep for all, keep only for the task size or model profile that needs it, or remove. A rule stays only
+   if it raises the solve rate or saves time on something in the set.
+
+**Done when** each rule has a measured reason, small tasks no longer trigger the app-build rules, and Bonsai app builds are
+no worse than before. Likely first fix: ask for README, PRD and acceptance tests only for new builds, not for edits to
+existing code.
+
 ## macOS on Apple Silicon (queued 2026-10-16; not started)
 
 A Mac version of the app. Estimate: 3 to 5 weeks to a tester-quality alpha, with a Mac to work and test on and an

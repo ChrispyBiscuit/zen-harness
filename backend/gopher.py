@@ -14,6 +14,7 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+import osproc
 import agent_tools as at
 
 # read-only on purpose: a 2B model must not change files or run commands unsupervised, in parallel
@@ -230,7 +231,7 @@ def _full_paths(out):
     """list_dir shows 'f name' / 'd name' under the folder; small models glue those markers into paths
     ('C:\\x/f a.txt'). Give them complete paths to copy instead."""
     lines = out.split("\n")
-    if not lines or not re.match(r"^[A-Za-z]:[\\/]", lines[0].strip()):
+    if not lines or not re.match(osproc.ABS_PATH, lines[0].strip()):
         return out
     folder = lines[0].strip().rstrip("\\/")
     res = [lines[0]]

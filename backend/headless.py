@@ -4,6 +4,9 @@ window. The desktop window attaches to it; closing the window leaves it running.
   pythonw headless.py          (the Startup shortcut runs this; see autostart.py)
   python headless.py           the same, with a console
 
+On Linux there is no tray: this is the server itself, run by systemd (autostart.py) and driven by the `zazen` command
+(zazen_cli.py), a browser over an SSH tunnel, or the API. See docs/linux-server.md.
+
 Env: LWS_PORT / LWS_DATA_DIR as for the backend. See plans/headless-harness-prd.md and docs/headless-harness.md.
 """
 import json
@@ -198,10 +201,44 @@ def run_server(svc, port):
     wb.serve(port, ready)
 
 
+def serve_linux(wb):
+    """The whole app as a server: no tray, no window, no Qt. SIGTERM (systemctl stop) and Ctrl+C stop it cleanly."""
+    import signal
+    import paths
+    own = paths.agent_venv()                          # `python` for everything the app starts: Ubuntu has only python3
+    if own:
+        os.environ["PATH"] = own + os.pathsep + os.environ.get("PATH", "")
+    port = wb.PORT
+    if port_in_use(port):
+        h = _get(port, "/v1/health")
+        what = "Zazen is already running" if h and h.get("resident") else "another program is using it"
+        print(f"port {port}: {what}. Set another with LWS_PORT.", file=sys.__stderr__, flush=True)
+        sys.exit(1)
+    for r in (wb.STORE.settings.get("agent") or {}).get("roots") or []:
+        if os.path.abspath(r) == os.path.join(os.path.expanduser("~"), "zazen"):
+            os.makedirs(r, exist_ok=True)             # the default work folder
+
+    def stop(*_a):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+    wb.RESIDENT = True
+    wb.NOTIFIER = wb.queue_note
+    try:
+        wb.serve(port, lambda: print(f"headless service ready on port {port}", flush=True))
+    except KeyboardInterrupt:
+        pass
+    print("headless service stopped", flush=True)
+    sys.stdout.flush()
+    os._exit(0)                                       # worker threads may still be in a blocking call
+
+
 def main():
     open_log()
-    if "--server-only" in sys.argv:                    # no tray (CI/tests): the backend as a resident service
+    if "--server-only" in sys.argv or os.name != "nt":   # no tray (Linux; CI/tests): the backend as a resident service
         import web_backend as wb
+        if os.name != "nt":
+            return serve_linux(wb)
         wb.RESIDENT = True
         wb.NOTIFIER = wb.queue_note
         wb.serve()

@@ -41,7 +41,11 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
+try:
+    from osproc import bind_to_app as _bind_to_app      # inside Zazen: the server closes with the app
+except ImportError:                                     # a copy in your project: nothing to bind to
+    def _bind_to_app(proc):
+        pass
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the folder above tests/
 

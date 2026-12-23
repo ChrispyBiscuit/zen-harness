@@ -315,7 +315,7 @@ class Workbook:
             if name in CONTROL or not registry.get(name):
                 raise PolicyError(f"Not declared: tool '{a.get('tool')}' "
                                   + ("is a workbook/control tool" if name in CONTROL else "doesn't exist")
-                                  + ". Name the tool that makes the observation, e.g. run_tests, powershell or read_file.")
+                                  + ". Name the tool that makes the observation, e.g. run_tests, " + __import__("osproc").SHELL_TOOL + " or read_file.")
             if not isinstance(a["arguments"], dict):
                 raise PolicyError("Not declared: arguments must be the tool's arguments as an object, e.g. "
                                   "{'path': 'tests'} for run_tests.")

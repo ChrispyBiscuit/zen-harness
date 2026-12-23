@@ -43,6 +43,7 @@ const ThreadRow = memo(function ThreadRow({ t, child }: { t: Thread; child?: boo
           <span className={cn("truncate text-ui", active ? "text-sidebar-accent-foreground" : "text-sidebar-foreground/85")}>
             {t.title.replace(/^⇢\s*/, "")}
           </span>
+          {t.machine && <span className="shrink-0 text-meta text-faint" title={`Works on ${t.machine}`}>{t.machine}</span>}
           <span className="ml-auto flex shrink-0 items-center gap-1 pl-1">
             {t.waiting && <span data-tone="warning" className="tone-fill size-2 rounded-full" title="Needs your approval" />}
             {t.running && !t.waiting && <span className="sr-only">running</span>}

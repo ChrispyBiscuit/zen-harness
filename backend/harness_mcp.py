@@ -204,9 +204,15 @@ def _healthy(port):
 def start_service(port, wait=90):
     """Start the tray service (headless.py) detached, and wait until it answers."""
     import paths
-    flags = 0x00000008 | 0x00000200 | 0x08000000            # detached, own process group, no window
+    import autostart
+    import osproc
+    if autostart.start_unit():                              # Linux: the installed systemd service, not a stray copy
+        end = time.time() + wait
+        while time.time() < end and not _healthy(port):
+            time.sleep(1)
+        return _healthy(port)
     subprocess.Popen(paths.role_command("headless"), cwd=paths.work_dir(),
-                     creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     close_fds=True, **osproc.detached(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
     end = time.time() + wait
     while time.time() < end:

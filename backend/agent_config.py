@@ -17,7 +17,7 @@ DEFAULT_AGENT = {
     "permissions": "ask",             # composer's permission tier: ask (default) / edits / auto / bypass
                                       # (read only = plan_mode). Damaging commands stay blocked in every tier.
     "web": True,                      # composer's Web switch: off = no web tools, no web lookups (hard off)
-    "verify": True,                   # composer's Verify switch: background research + answer checks (off = fastest)
+    "verify": False,                  # composer's Intensive Fact Verification switch: background research + answer checks (off = fastest)
     "interpret_first": True,          # first step of every request: a short structured reading of it (goal, quoted
                                       # constraints, conditions, ambiguities, irreversibility), shown as a card
     "think_frame": False,            # before working, pick 2-4 entries from thinking_library.json and adapt them
@@ -29,7 +29,8 @@ DEFAULT_AGENT = {
     "lean_reference": True,           # lean pass: offline Wikipedia (+ web when time-sensitive) as Reference
     "facts_need_source": True,        # lean pass: specific facts only from the Reference / encyclopedia
     "auto_verify": True,              # fact check looks up unsupported claims (Wikipedia + web) itself
-    "roots": [os.path.expanduser("~\\Documents"), os.path.expanduser("~\\Desktop")],
+    "roots": [os.path.expanduser("~\\Documents"), os.path.expanduser("~\\Desktop")] if os.name == "nt"
+             else [os.path.expanduser("~/zazen")],      # a server: one work folder, made at first start
     "auto_read": True, "auto_net": True, "auto_safe_cmds": True, "allow_rules": [],
     "screen_control": False, "plan_mode": False, "delegation": True, "max_delegates": 3,
     "auto_continue": True, "advisor": {"enabled": False, "model": "gpt-6.1-sol"},

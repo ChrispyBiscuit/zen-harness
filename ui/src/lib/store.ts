@@ -1,6 +1,7 @@
+import { setPlatform } from "@/lib/platform"
 import { create } from "zustand"
 import { toast } from "sonner"
-import { api } from "./api"
+import { api, rawUrl } from "./api"
 import { hidePanel, openFilePanel, showPanel } from "./dock"
 import type { Conv, Settings, Task, Thread } from "./types"
 
@@ -74,6 +75,7 @@ export const useApp = create<State>((set, get) => ({
       return
     }
     const s = await api.state()
+    setPlatform((s as any).platform)
     set({ settings: s.settings, threads: s.threads, models: s.models, openai: s.openai,
           openaiModels: (s as any).openai_models || [], ready: true })
     document.documentElement.dataset.zenReady = "1"     // the desktop window shows itself (and drops its splash) on this
@@ -100,7 +102,7 @@ export const useApp = create<State>((set, get) => ({
     }
   },
 
-  openFile: (path) => openFilePanel(path),
+  openFile: (path) => { withLocal(path, openFilePanel) },
 
   closeFile: (path) => hidePanel(`file:${path}`),
 
@@ -164,7 +166,7 @@ export function applyEvent(m: any) {
     case "threads": {
       const threads: Thread[] = m.threads
       const convs = { ...st.convs }
-      for (const t of threads) if (convs[t.id]) convs[t.id] = { ...convs[t.id], running: t.running, title: t.title }
+      for (const t of threads) if (convs[t.id]) convs[t.id] = withRow(convs[t.id], t)
       useApp.setState({ threads, convs })
       break
     }
@@ -175,7 +177,7 @@ export function applyEvent(m: any) {
       const known = new Set(st.threads.map((t) => t.id))
       const added = rows.filter((t) => !known.has(t.id))
       const convs = { ...st.convs }
-      for (const t of rows) if (convs[t.id]) convs[t.id] = { ...convs[t.id], running: t.running, title: t.title }
+      for (const t of rows) if (convs[t.id]) convs[t.id] = withRow(convs[t.id], t)
       useApp.setState({ threads: added.length ? [...added, ...threads] : threads, convs })
       break
     }
@@ -220,3 +222,28 @@ export function applyEvent(m: any) {
       break
   }
 }
+
+const there = () => { const s = useApp.getState(); return s.current && s.convs[s.current]?.machine ? s.convs[s.current] : null }
+
+/** Run `then` with a path on this computer: when the open chat works on a paired machine, the file is copied here first. */
+export async function withLocal(path: string, then: (path: string) => unknown) {
+  const c = there()
+  if (!c || path.includes("from_machines") || (c.messages.some((m: any) => m.attachments?.some((a: any) => a.path === path)))) return void then(path)
+  const t = toast.loading(`Copying from ${c.machine!.name}…`)
+  try {
+    const r = await api.machineFile(c.id, path)
+    toast.dismiss(t)
+    then(r.path)
+  } catch (e: any) {
+    toast.error(e.message, { id: t })
+  }
+}
+
+/** A picture's address, also when it is on the machine the open chat works on. */
+export function imageUrl(path: string) {
+  const c = there()
+  return c ? `/api/machines/image?conv_id=${c.id}&path=${encodeURIComponent(path)}` : rawUrl(path)
+}
+
+const withRow = (c: Conv, t: Thread): Conv => ({ ...c, running: t.running, title: t.title,
+  machine: c.machine && t.ran ? { ...c.machine, ran: t.ran } : c.machine })

@@ -5,6 +5,7 @@
   ZenHarness.exe --headless       the tray service for other apps (REST API / MCP), started at sign-in if enabled
   zenharness-cli.exe --mcp-stdio  the MCP stdio bridge MCP clients launch (console build of the same program)
   zenharness-cli.exe --version
+  zazen.exe <command> ...         the zazen command (cli_help.py)
   zenharness-cli.exe --python <script.py | -c code | -m module> ...   the bundled Python (agent scripts, tests)
   ZenHarness.exe -m ipykernel_launcher -f <conn>                       the Python tool's kernel (jupyter_client)
 
@@ -47,6 +48,9 @@ def main():
     if args[:1] in (["-m"], ["-c"]):           # called as an interpreter (kernel launch, multiprocessing helpers)
         run_python(args)
         return
+    if os.path.splitext(os.path.basename(sys.argv[0]))[0].lower() == "zazen":
+        import zazen_cli
+        sys.exit(zazen_cli.main(args))
     if "--version" in args:
         import help_api
         print(f"Zazen {help_api.version()}")

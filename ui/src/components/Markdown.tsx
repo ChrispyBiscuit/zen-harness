@@ -11,19 +11,20 @@ import { api } from "@/lib/api"
 import { CodeBlock } from "./CodeBlock"
 import { AnswerBlock, BLOCK_LANGS, InlineImage } from "./blocks/AnswerBlock"
 import { LiveContext } from "./blocks/Frame"
-import { basename, fromHref, isWinPath, linkifyPaths } from "@/lib/paths"
+import { basename, fromHref, isFilePath, linkifyPaths } from "@/lib/paths"
 import { useApp } from "@/lib/store"
 import { showPanel } from "@/lib/dock"
 import { cn } from "@/lib/utils"
 
 function FileLink({ path, children }: { path: string; children?: React.ReactNode }) {
   const openFile = useApp((s) => s.openFile)
+  const far = useApp((s) => (s.current ? s.convs[s.current]?.machine?.name : undefined))
   // a folder (trailing slash, or no extension) opens in Explorer; the file viewer only shows files
   const folder = /[\\/]$/.test(path) || !/\.[A-Za-z0-9]{1,8}$/.test(basename(path))
   return (
     <button
       onClick={() => folder
-        ? api.open(path.replace(/[\\/]+$/, ""), "default").catch((e: any) => toast.error(`Can't open ${path}: ${e.message}`))
+        ? far ? toast.info(`That folder is on ${far}`) : api.open(path.replace(/[\\/]+$/, ""), "default").catch((e: any) => toast.error(`Can't open ${path}: ${e.message}`))
         : openFile(path)}
       title={path}
       className="inline-flex max-w-full items-baseline gap-1 rounded px-1 align-baseline link-ink underline-offset-2 hover:bg-surface-2"
@@ -223,7 +224,7 @@ const COMPONENTS: any = {
             const lang = m?.[1]?.toLowerCase() || ""
             if (BLOCK_LANGS.has(lang)) return <AnswerBlock lang={lang} code={text.replace(/\n$/, "")} />
             if (m || text.includes("\n")) return <CodeBlock code={text.replace(/\n$/, "")} lang={m?.[1] || ""} />
-            if (isWinPath(text)) return <FileLink path={text.trim()}><code className="mono text-[0.88em]">{text}</code></FileLink>
+            if (isFilePath(text)) return <FileLink path={text.trim()}><code className="mono text-[0.88em]">{text}</code></FileLink>
             return <code className="mono rounded bg-muted px-1.5 py-0.5 text-[0.86em] text-foreground/90">{text}</code>
           },
           img: ({ src, alt }: any) => <InlineImage src={typeof src === "string" ? src : undefined} alt={alt} />,

@@ -19,6 +19,8 @@ Your model files and profiles; add, set up, re-tune, test-load and remove them. 
 - **Your instructions** — added to every agent chat (e.g. "be concise", "cite primary sources").
 - **Understand each request first** — a short "Understood as" summary before work starts.
 - **Answer simple questions directly** — quick answers without loading the full agent.
+- **Intensive Fact Verification** — the switch on the message box: a background search for every message, and answers
+  checked against sources. Slower. Off by default.
 - **Allow sub-tasks** — the agent may run independent parts in background threads.
 - **Ask a cloud advisor when stuck** — asks before sending anything.
 - **Max steps per message** — it pauses and asks to continue after this many steps.
@@ -39,6 +41,10 @@ Chat-mode model and system prompt; voice input/output (voice output is an option
 ## Extensions
 Extra tools from **MCP servers** you add (a command to start, or a URL), with a policy per server: ask each time,
 allow read-only, or allow all.
+
+## Machines
+Link Zazen on several computers: this machine's role, pairing, and the paired machines. Off by default. See
+[Several machines](machines.md).
 
 ## Connect apps
 Let other programs use Zazen: REST API and MCP switches, token, port, network access, background service at

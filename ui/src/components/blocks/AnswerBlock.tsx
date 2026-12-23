@@ -1,5 +1,5 @@
+import { imageUrl } from "@/lib/store"
 import { lazy, memo, Suspense, useState } from "react"
-import { rawUrl } from "@/lib/api"
 import { CodeBlock } from "../CodeBlock"
 import { Lightbox } from "../ImageCarousel"
 import { Chart, normalizeChart } from "./Chart"
@@ -57,7 +57,7 @@ export const InlineImage = memo(function InlineImage({ src, alt }: { src?: strin
   const [zoom, setZoom] = useState(false)
   if (!src) return null
   const local = /^[A-Za-z]:[\\/]/.test(src) || /^file:/i.test(src)
-  const url = local ? rawUrl(src.replace(/^file:\/*/i, "")) : src
+  const url = local ? imageUrl(src.replace(/^file:\/*/i, "")) : src
   if (broken) return alt ? <a href={local ? url : src} target="_blank" rel="noreferrer" className="link-ink">{alt}</a> : null
   return (
     <span className="answer-figure not-prose my-3 block">

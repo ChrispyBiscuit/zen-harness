@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 import subprocess
+import osproc
 import tempfile
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -85,11 +86,34 @@ def _office_convert(path, target_ext):
             raise DocError(f"no PDF preview for {ext} files")
     else:
         raise DocError(f"no converter to {target_ext}")
+    if os.name != "nt":
+        return _libreoffice(path, target_ext, out)
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                       capture_output=True, text=True, timeout=180, creationflags=0x08000000)
+                       capture_output=True, text=True, timeout=180, creationflags=osproc.NO_WINDOW)
     if not os.path.exists(out):
         raise DocError("Microsoft Office could not convert this file"
                        + (f": {r.stderr.strip()[:300]}" if r.stderr.strip() else ""))
+    return out
+
+
+def _libreoffice(path, target_ext, out):
+    """The same conversions with LibreOffice (Linux). Its own profile per call: two at once would share a lock."""
+    import shutil
+    import tempfile
+    exe = shutil.which("soffice") or shutil.which("libreoffice")
+    if not exe:
+        raise DocError("converting this file needs LibreOffice: sudo apt install libreoffice-nogui")
+    with tempfile.TemporaryDirectory(prefix="zazen-lo-") as tmp:
+        try:
+            r = subprocess.run([exe, "-env:UserInstallation=file://" + tmp + "/profile", "--headless", "--convert-to",
+                                target_ext.lstrip("."), "--outdir", tmp, path], capture_output=True, text=True,
+                               timeout=180)
+        except subprocess.TimeoutExpired:
+            raise DocError("LibreOffice took longer than 3 minutes to convert this file")
+        made = os.path.join(tmp, os.path.splitext(os.path.basename(path))[0] + target_ext)
+        if not os.path.exists(made):
+            raise DocError("LibreOffice could not convert this file: " + (r.stderr or r.stdout).strip()[:300])
+        shutil.move(made, out)
     return out
 
 

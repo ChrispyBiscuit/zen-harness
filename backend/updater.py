@@ -20,14 +20,14 @@ import tempfile
 import threading
 import time
 
+import osproc
 import paths
 
 DEFAULT_REMOTE = "https://github.com/ChrispyBiscuit/zen-harness.git"
 DEFAULT_CHANNEL = "main"
 CHECK_EVERY = 6 * 3600                 # while the app stays open
 KEEP_BACKUPS = 5
-NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-DETACHED = (0x00000008 | 0x00000200 | 0x08000000) if os.name == "nt" else 0
+NO_WINDOW = osproc.NO_WINDOW
 
 _lock = threading.RLock()
 _busy = {"stage": None}                # what the updater is doing now (for the UI)
@@ -417,7 +417,7 @@ def apply(sha):
                 m["web_dist"] = True
             with open(os.path.join(bk, "manifest.json"), "w", encoding="utf-8") as f:
                 json.dump(m, f, indent=1)
-            st.update({"installed_sha": sha, "applied_at": time.time(), "backup": bk, "pending_verify": True,
+            st.update({"installed_sha": sha, "applied_at": time.time(), "backup": bk, "pending_verify": True, "boot_tries": 0,
                        "apply_error": None, "rolled_back": None})
             save_state(st)
             _prune_backups()
@@ -484,9 +484,33 @@ def record_install(sha):
 
 
 # ---------------------------------------------------------------- restart
+def under_systemd():
+    """Started by the zazen systemd service: systemd starts the server again when it exits."""
+    return os.name != "nt" and os.environ.get("ZAZEN_SERVICE") == "1"
+
+
+BOOT_TRIES = 3
+
+
+def boot_guard():
+    """Run by the systemd unit before each start. A new version that keeps dying before mark_started() (one minute up)
+    is replaced by the previous one: there is no window or helper process to do it on a server."""
+    st = load_state()
+    if not st.get("pending_verify"):
+        return False
+    st["boot_tries"] = int(st.get("boot_tries") or 0) + 1
+    save_state(st)
+    if st["boot_tries"] <= BOOT_TRIES:
+        return False
+    rollback("the new version did not start")
+    return True
+
+
 def restart_server(port, server_cmd, cwd):
     """Start a detached helper that waits for this server to release the port, then starts the server again.
     The caller exits right after; the page notices the new server and reloads."""
+    if under_systemd():
+        return
     helper = (
         "import socket,subprocess,time\n"
         f"port={int(port)}\n"
@@ -495,7 +519,7 @@ def restart_server(port, server_cmd, cwd):
         "    if r!=0: break\n"
         "    time.sleep(0.25)\n"
         f"cmd={list(server_cmd)!r}\n"
-        f"subprocess.Popen(cmd, cwd={cwd!r}, creationflags={DETACHED})\n"
+        f"subprocess.Popen(cmd, cwd={cwd!r}, **{osproc.detached()!r})\n"
         "def up():\n"
         "    for _ in range(240):\n"
         "        s=socket.socket(); r=s.connect_ex(('127.0.0.1',port)); s.close()\n"
@@ -506,11 +530,11 @@ def restart_server(port, server_cmd, cwd):
         "    import updater\n"
         "    if updater.pending_verify():\n"
         "        updater.rollback('the new version did not start')\n"
-        f"        subprocess.Popen(cmd, cwd={cwd!r}, creationflags={DETACHED})\n")
+        f"        subprocess.Popen(cmd, cwd={cwd!r}, **{osproc.detached()!r})\n")
     exe = sys.executable.replace("python.exe", "pythonw.exe")
     if not os.path.exists(exe):
         exe = sys.executable
-    subprocess.Popen([exe, "-c", helper], cwd=cwd, creationflags=DETACHED)
+    subprocess.Popen([exe, "-c", helper], cwd=cwd, **osproc.detached())
 
 
 # ---------------------------------------------------------------- background checks

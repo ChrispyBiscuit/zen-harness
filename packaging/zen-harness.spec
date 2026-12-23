@@ -1,7 +1,7 @@
 # PyInstaller spec for Zazen (onedir). Build with packaging/build.ps1, which runs:
 #   backend\venv\Scripts\pyinstaller packaging\zen-harness.spec --distpath packaging\out\dist --workpath packaging\out\work
-# Two programs share one bundle: ZenHarness.exe (windowed: window, server, tray service) and zenharness-cli.exe
-# (console: the MCP stdio bridge, --version). See backend/zen_main.py.
+# Three programs share one bundle: ZenHarness.exe (windowed: window, server, tray service) and zenharness-cli.exe
+# (console: the MCP stdio bridge, --version); zazen.exe is the zazen command. See backend/zen_main.py.
 import glob
 import os
 
@@ -77,4 +77,6 @@ gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ZenHarness", console=
           version=version_file if os.path.exists(version_file) else None, upx=False)
 cli = EXE(pyz, a.scripts, [], exclude_binaries=True, name="zenharness-cli", console=True, icon=icon,
           version=version_file if os.path.exists(version_file) else None, upx=False)
-coll = COLLECT(gui, cli, a.binaries, a.datas, name="ZenHarness", upx=False)
+zazen = EXE(pyz, a.scripts, [], exclude_binaries=True, name="zazen", console=True, icon=icon,
+            version=version_file if os.path.exists(version_file) else None, upx=False)
+coll = COLLECT(gui, cli, zazen, a.binaries, a.datas, name="ZenHarness", upx=False)

@@ -15,10 +15,11 @@ import subprocess
 import threading
 import time
 import urllib.request
-from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
+import osproc
+from osproc import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 
 PROTOCOL = "2025-06-18"
-_NO_WINDOW = 0x08000000
+_NO_WINDOW = osproc.NO_WINDOW
 
 
 class MCPError(Exception):
@@ -96,7 +97,7 @@ class StdioServer(_Base):
             self.proc = subprocess.Popen(
                 [exe] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, env=env, cwd=self.cfg.get("cwd") or None,
-                creationflags=_NO_WINDOW)
+                creationflags=_NO_WINDOW, **osproc.group())
         except OSError as e:
             raise MCPError(f"cannot start '{cmd}': {e}")
         _bind_to_app(self.proc)                 # an MCP server (often npx -> node) closes with the app
@@ -285,7 +286,8 @@ def discover_stdio_configs():
     home = os.path.expanduser("~")
     paths = [os.path.join(home, ".claude.json"),
              os.path.join(home, ".claude", "settings.json"),
-             os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude_desktop_config.json")]
+             os.path.join(os.environ.get("APPDATA") or os.path.join(home, ".config"), "Claude",
+                          "claude_desktop_config.json")]
     found, seen = [], set()
     for p in paths:
         try:

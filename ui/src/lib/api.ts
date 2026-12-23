@@ -45,6 +45,7 @@ export const api = {
   bgOutput: (id: string, n = 400) => call<{ lines: string[] }>("GET", `/api/bg/output?id=${encodeURIComponent(id)}&n=${n}`),
   bgStop: (id: string) => call("POST", "/api/bg/stop", { id }),
   clearTasks: () => call("POST", "/api/tasks/clear", {}),
+  machineFile: (conv_id: string, path: string) => call<{ path: string }>("POST", "/api/machines/fetch", { conv_id, path }),
   upload: async (files: File[]): Promise<Attachment[]> => {
     const fd = new FormData()
     files.forEach((f) => fd.append("file", f, f.name))
@@ -58,7 +59,7 @@ export const api = {
 // ---- Help / About (backend: help_api.py) and Settings → Models (backend: models_api.py)
 export type DocPage = { slug: string; title: string }
 export type About = {
-  name: string; version: string; frozen: boolean; llama_cpp_found: boolean; python: string; windows: string
+  name: string; version: string; frozen: boolean; llama_cpp_found: boolean; python: string; windows: string; os?: string
   ram_mib: number | null; folders: Record<"install" | "data" | "models" | "logs" | "llama", string>
   gpu: { name: string; vram_mib: number; vram_used_mib: number; driver: string } | null
 }

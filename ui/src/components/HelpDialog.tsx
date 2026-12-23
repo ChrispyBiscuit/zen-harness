@@ -36,7 +36,7 @@ function AboutPane() {
     <div className="space-y-4 p-1">
       <div>
         <div className="text-lg font-medium">{a.name} <span className="text-muted-foreground">{a.version}</span></div>
-        <div className="text-caption text-muted-foreground">{a.frozen ? "Installed app" : "Development checkout"} · Python {a.python} · Windows {a.windows}</div>
+        <div className="text-caption text-muted-foreground">{a.frozen ? "Installed app" : "Development checkout"} · Python {a.python} · {a.os || `Windows ${a.windows}`}</div>
       </div>
       <div className="rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-ui">
         <div>GPU: {a.gpu ? `${a.gpu.name} · ${fmtMiB(a.gpu.vram_mib)} video memory · driver ${a.gpu.driver}` : "no NVIDIA GPU found — models run on the CPU"}</div>

@@ -1,3 +1,4 @@
+import { isServer } from "@/lib/platform"
 import { useEffect, useState } from "react"
 import { ChevronRight, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -14,6 +15,7 @@ import type { Settings } from "@/lib/types"
 import { MemoryPanel } from "@/components/MemoryPanel"
 import { VoicePanel } from "@/components/VoicePanel"
 import { HEADLESS_DEFAULTS, ServicePanel, type Headless } from "@/components/ServicePanel"
+import { MachinesPanel } from "@/components/MachinesPanel"
 import { ModelsPanel } from "@/components/ModelsPanel"
 import { HardwarePanel } from "@/components/HardwarePanel"
 import { ChatsPanel } from "@/components/ChatsPanel"
@@ -100,7 +102,7 @@ function ModelPicker({ value, backend, models, openai, profiles, onChange }: {
         <option value="__custom">Other (type a model name or .gguf path)…</option>
       </select>
       {custom && <input autoFocus value={value} onChange={(e) => onChange(e.target.value, /^(gpt-|o\d)/.test(e.target.value) ? "openai" : "llama")}
-        placeholder="C:\\path\\to\\model.gguf or a model name" className={inputCls + " mono text-caption"} />}
+        placeholder={(isServer() ? "/path/to/model.gguf" : "C:\\path\\to\\model.gguf") + " or a model name"} className={inputCls + " mono text-caption"} />}
     </div>
   )
 }
@@ -205,6 +207,7 @@ export function SettingsDialog() {
             <TabsTrigger value="chatvoice">Chat & voice</TabsTrigger>
             <TabsTrigger value="extensions">Extensions</TabsTrigger>
             <TabsTrigger value="service">Connect apps</TabsTrigger>
+            <TabsTrigger value="machines">Machines</TabsTrigger>
           </TabsList>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
 
@@ -354,11 +357,11 @@ export function SettingsDialog() {
               <Section title="Without asking, it may">
                 <Toggle checked={a.auto_read !== false} onChange={(v) => setA({ auto_read: v })} label="Read files" />
                 <Toggle checked={a.auto_net !== false} onChange={(v) => setA({ auto_net: v })} label="Search and read the web" />
-                <Toggle checked={a.auto_safe_cmds !== false} onChange={(v) => setA({ auto_safe_cmds: v })} label="Run read-only commands" hint="Get-*, git status/log/diff, dir… Anything that changes something still asks." />
+                <Toggle checked={a.auto_safe_cmds !== false} onChange={(v) => setA({ auto_safe_cmds: v })} label="Run read-only commands" hint={`${isServer() ? "ls, cat, grep" : "Get-*, dir"}, git status/log/diff… Anything that changes something still asks.`} />
               </Section>
               <Section title="Limits">
                 <Toggle checked={!!a.plan_mode} onChange={(v) => setA({ plan_mode: v })} label="Read-only mode" hint="It can only investigate and propose; nothing is changed." />
-                <Toggle checked={!!a.screen_control} onChange={(v) => setA({ screen_control: v })} label="Screen, mouse and keyboard control" hint="Off: it must ask first. It never types into sign-in or payment windows." />
+                {!isServer() && <Toggle checked={!!a.screen_control} onChange={(v) => setA({ screen_control: v })} label="Screen, mouse and keyboard control" hint="Off: it must ask first. It never types into sign-in or payment windows." />}
                 <Field label="Always allowed" hint="Added when you click “Always allow” on an approval. * is a wildcard.">
                   <div className="space-y-1.5">
                     {rules.length === 0 && <div className="text-caption text-muted-foreground">None yet.</div>}
@@ -369,7 +372,7 @@ export function SettingsDialog() {
                         <Button size="icon-sm" variant="ghost" onClick={() => setA({ allow_rules: rules.filter((_, j) => j !== i) })} aria-label="Remove"><Trash2 /></Button>
                       </div>
                     ))}
-                    <Button size="xs" variant="outline" onClick={() => setA({ allow_rules: [...rules, { tool: "powershell", pattern: "git *" }] })}><Plus /> Add rule</Button>
+                    <Button size="xs" variant="outline" onClick={() => setA({ allow_rules: [...rules, { tool: isServer() ? "bash" : "powershell", pattern: "git *" }] })}><Plus /> Add rule</Button>
                   </div>
                 </Field>
               </Section>
@@ -430,6 +433,7 @@ export function SettingsDialog() {
             </TabsContent>
 
             <TabsContent value="service"><ServicePanel h={headless} setH={setH} /></TabsContent>
+            <TabsContent value="machines"><MachinesPanel /></TabsContent>
           </div>
         </Tabs>
         <DialogFooter className="mx-0 mb-0 shrink-0 rounded-b-modal border-t border-line-1 bg-surface-3 px-6 py-3">

@@ -38,6 +38,7 @@ from agent_config import DEFAULT_AGENT
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 import paths
+import osproc
 DIST = os.environ.get("LWS_DIST") or paths.resource("web_dist")     # LWS_DIST: test a UI build elsewhere
 DATA_DIR = paths.data_dir()       # LWS_DATA_DIR / %LOCALAPPDATA%\ZenHarness when installed (see paths.py)
 SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
@@ -81,6 +82,9 @@ class Store:
         if not s["agent"].get("_compact_default_v1"):
             s["agent"]["compact_prompt"] = True
             s["agent"]["_compact_default_v1"] = True
+        if not s["agent"].get("_verify_default_v1"):           # Intensive Fact Verification: off by default since 2026-12-22;
+            s["agent"]["verify"] = False                       # every install had the old default saved. A later choice stays
+            s["agent"]["_verify_default_v1"] = True
         s["ui"] = {**DEFAULT_SETTINGS["ui"], **(s.get("ui") or {})}
         if not s["agent"].get("_v2"):                          # one-time upgrade for the new build
             if s["agent"].get("backend") == "llama" and int(s["agent"].get("num_ctx") or 0) < 131072:
@@ -310,6 +314,7 @@ def thread_list(only=None):
                         c.get("created"), "running": HOST.running(c["id"]), "waiting": c["id"] in waiting,
                         "run_started": run.started if run else None, "run_ended": getattr(run, "ended", None),
                         "parent": c.get("parent"), "task_id": c.get("task_id"), "mode": c.get("mode"),
+                        "machine": (c.get("machine") or {}).get("name"), "ran": (c.get("machine") or {}).get("ran"),
                         "snippet": (last or {}).get("content", "")[:90].replace("\n", " ")})
         return out
 
@@ -323,7 +328,7 @@ def _draft_display(name, raw):
         return {"type": "python", "code": f("code") or "", "output": "", "images": [], "files": [],
                 "sandbox": name == "python_sandbox", "running": True, "drafting": True}
     if name in ("powershell", "bg_start"):
-        return {"type": "terminal", "shell": "powershell", "cwd": "", "command": f("command") or "", "output": "",
+        return {"type": "terminal", "shell": osproc.SHELL_TOOL, "cwd": "", "command": f("command") or "", "output": "",
                 "exit": None, "drafting": True}
     if name in ("write_file", "edit_file", "create_document", "artifact_create", "artifact_edit"):
         body = f("content") or f("new") or ""
@@ -609,7 +614,7 @@ class GpuMonitor:
         try:
             out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
                                   "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
-                                 creationflags=0x08000000).stdout.strip().splitlines()[0]
+                                 creationflags=osproc.NO_WINDOW).stdout.strip().splitlines()[0]
             util, used, total, temp, power = [self._num(x.strip()) for x in out.split(",")]
             if used is None or not total:
                 raise ValueError("no memory reading")
@@ -691,7 +696,8 @@ class Host:
         return bool(r and r.running())
 
     def runs_active(self):
-        return any(r.running() for r in list(self.runs.values()))
+        """Is this machine working? (a chat whose work is on another machine doesn't use this one)"""
+        return any(r.running() and r.kind != "remote" for r in list(self.runs.values()))
 
     def waiting_convs(self):
         with self.lock:
@@ -734,6 +740,9 @@ class Host:
 
 
     def start_agent(self, conv, text, images=None, compact_only=False):
+        if conv.get("machine"):                  # its agent is on a paired machine
+            import machine_jobs
+            return "unsupported" if compact_only else machine_jobs.start(conv, text)
         r = self.runs.get(conv["id"])
         if r and r.running():
             if r.engine is not None:
@@ -931,6 +940,8 @@ class Host:
         with self.lock:
             self.approvals[cid] = (run, evt, box)
         run.writer.event("approval", req)
+        if policy and api:
+            api.approval_opened(run, req)
         tid = run.conv.get("task_id")
         if tid:
             self.book.update(tid, needs_approval=True)
@@ -944,6 +955,8 @@ class Host:
         with self.lock:
             self.approvals.pop(cid, None)
         decision = box.get("decision", "deny")
+        if policy and api:
+            api.approval_closed(run, req, decision)
         with STORE.lock:
             m = run.writer.tool_msgs.get(cid)
             if m is not None:
@@ -1003,25 +1016,61 @@ class Host:
                        " ".join(final.split())[:200], conv["id"])
 
     # ---- delegation API (called from engine threads)
-    def delegate(self, task, title, context, parent):
+    def delegate(self, task, title, context, parent, machine="", model="", prefer="", files=()):
         limit = int(STORE.settings["agent"].get("max_delegates") or 3)
         running = sum(1 for t in self.book.all() if t["status"] == "running")
         if running >= limit:
             raise at.ToolError(f"{running} delegated tasks are already running (limit {limit}); wait for one")
-        conv = STORE.new_conv(f"⇢ {title}", parent=parent, mode="agent")
+        if machine:
+            import machine_jobs
+            from machines import NetError
+            try:
+                import doc_extract
+                import machine_files
+                if machine == "auto":
+                    see = any(doc_extract.kind_of(f) == "image" for f in files)
+                    machine, _n, model, _why = asyncio.run_coroutine_threadsafe(
+                        machine_files.pick(model, prefer, see), BUS.loop).result(40)
+                conv = machine_jobs.send(task, machine, model=model, title=f"⇢ {title}", parent_chat=parent)
+                shown = machine_files.attach(conv, [{"path": f} for f in files])
+            except NetError as e:
+                raise at.ToolError(str(e))
+        else:
+            conv = STORE.new_conv(f"⇢ {title}", parent=parent, mode="agent")
         info = self.book.new(title, task, parent, conv["id"])
         with STORE.lock:
             conv["task_id"] = info["id"]
             conv["messages"].append({"role": "user", "content": f"Delegated task from the main thread:\n\n{task}"
                                      + (f"\n\nContext:\n{context}" if context else "")})
+        if machine:
+            if shown:
+                conv["messages"][-1]["attachments"] = shown
+            machine_jobs.start(conv, agent_host.subagent_prompt(task, context), shown)
+            return {**info, "conv_id": conv["id"], "machine": conv["machine"]["name"]}
         self.start_agent(conv, agent_host.subagent_prompt(task, context))
         return {**info, "conv_id": conv["id"]}
+
+    def fetch_task_file(self, tid, path, dest):
+        """Copy a file of a sub-task that ran on another machine. Called from an engine thread."""
+        import machine_files
+        from machines import NetError
+        info = self.book.info(tid)
+        try:
+            return asyncio.run_coroutine_threadsafe(
+                machine_files.fetch(STORE.get((info or {}).get("conv_id")), path, dest), BUS.loop).result(600)
+        except NetError as e:
+            raise at.ToolError(str(e))
 
     def task_info(self, tid):
         return self.book.info(tid)
 
     def wait(self, tid, timeout, should_stop=lambda: False):
         return self.book.wait(tid, timeout, should_stop)
+
+    def machines(self):
+        """Text for the agent: this machine's and its children's models, speeds and load. Called from an engine thread."""
+        import machines
+        return machines.for_agent(asyncio.run_coroutine_threadsafe(machines.NET.view(), BUS.loop).result(30))
 
     def tasks_of(self, parent):
         return self.book.of_parent(parent)
@@ -1162,7 +1211,7 @@ def J(obj, status=200):
 async def api_state(req):
     s = STORE.settings
     return J({"settings": s, "threads": thread_list(), "models": await asyncio.to_thread(list_models),
-              "defaults": {"agent": DEFAULT_AGENT}, "user": os.environ.get("USERNAME", ""),
+              "defaults": {"agent": DEFAULT_AGENT}, "user": os.environ.get("USERNAME") or os.environ.get("USER", ""), "platform": sys.platform,
               "openai": bool(__import__("swarm").api_key()),
               "openai_models": await asyncio.to_thread(openai_models)})
 
@@ -1391,6 +1440,15 @@ async def api_send(req):
     atts = b.get("attachments") or []
     mode = b.get("mode") or STORE.settings["ui"].get("mode", "agent")
     conv = STORE.get(b.get("conv_id")) if b.get("conv_id") else None
+    if conv is not None and conv.get("machine"):
+        import machine_jobs
+        from machines import NetError
+        if text in ("/comfort", "/compact"):
+            return J({"error": f"{text} doesn't work in a chat on another machine"}, 400)
+        try:
+            return J({"conv_id": conv["id"], "result": await asyncio.to_thread(machine_jobs.say_here, conv, text, atts)})
+        except NetError as e:
+            return J({"error": str(e)}, 400)
     if conv is None:
         conv = STORE.new_conv((text or (atts[0]["name"] if atts else "New chat"))[:48], mode=mode)
     if text == "/comfort":
@@ -1474,6 +1532,8 @@ async def api_revert(req):
     conv = STORE.get(b.get("conv_id"))
     if not conv:
         return J({"error": "not found"}, 404)
+    if conv.get("machine"):                      # its cards describe files over there; the same path here is another file
+        return J({"error": f"that file is on {conv['machine']['name']}"}, 400)
     try:
         with STORE.lock:
             m = conv["messages"][int(b["index"])]
@@ -1716,7 +1776,11 @@ async def api_file(req):
         return J({"error": "not found"}, 404)
     if req.query.get("raw"):
         ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
-        return web.FileResponse(p, headers={"Content-Type": ctype, "Cache-Control": "no-cache"})
+        head = {"Content-Type": ctype, "Cache-Control": "no-cache"}
+        import machine_files
+        if ctype != "application/pdf" and machine_files.copied(p):      # another machine's page doesn't run as this app's
+            head["Content-Security-Policy"] = "sandbox"
+        return web.FileResponse(p, headers=head)
     st = os.stat(p)
     with open(p, "rb") as f:
         raw = f.read(5_000_001)
@@ -1775,10 +1839,9 @@ async def api_open(req):
     p = os.path.abspath(b.get("path", ""))
     if not os.path.exists(p):
         return J({"error": "not found"}, 404)
-    if b.get("how") == "reveal":
-        subprocess.Popen(["explorer", "/select,", p])
-    else:
-        os.startfile(p)
+    import machine_files
+    if not osproc.open_path(p, reveal=b.get("how") == "reveal" or machine_files.only_show(p)):
+        return J({"error": f"this computer has no desktop; the file is {p}"}, 409)
     return J({"ok": True})
 
 
@@ -2144,7 +2207,9 @@ async def _shutdown(app):
 
 
 def HOST_stop_all():
-    for cid in list(HOST.runs):
+    for cid, r in list(HOST.runs.items()):
+        if r.kind == "remote":
+            r.detach = True                      # the other machine carries on; we pick it up at the next start
         HOST.stop(cid)
     bg_tasks.MANAGER.stop_all()
     for mod in ("sandbox", "py_kernel"):
@@ -2184,11 +2249,14 @@ def make_app():
         STORE.save_convs()
     update_api.install(app, busy=lambda: any(r.running() for r in HOST.runs.values()), port=PORT,
                        before_exit=_save_before_restart)
+    import machines_api                        # Zazen on several machines (plans/harness-network.md); off by default
+    machines_api.install(app)
     app.router.add_get("/", index)
     if os.path.isdir(DIST):
         app.router.add_static("/", DIST, show_index=False)
     app.on_startup.append(_ticker)
     app.on_startup.append(_reap_models)
+    app.on_startup.append(machines_api.start)
     app.on_shutdown.append(_shutdown)
     return app
 
@@ -2219,7 +2287,8 @@ def serve(port=None, ready=None, host=None):
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     BUS.loop = loop
-    runner = web.AppRunner(make_app())
+    # an open page holds its websocket: a stopping service must not wait a minute for it
+    runner = web.AppRunner(make_app(), shutdown_timeout=60 if os.name == "nt" else 3)
     loop.run_until_complete(runner.setup())
     site = web.TCPSite(runner, host, port)
     loop.run_until_complete(site.start())

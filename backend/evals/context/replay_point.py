@@ -73,9 +73,9 @@ def project_folder(rows):
     for d in rows:
         p = str((d.get("args") or {}).get("path") or "")
         if "ZenBattery" in p or os.path.isabs(p):
-            parts = p.replace("/", "\\").split("\\")
+            parts = p.replace("/", os.sep).split(os.sep)
             for i in range(len(parts), 0, -1):
-                cand = "\\".join(parts[:i])
+                cand = os.sep.join(parts[:i])
                 if os.path.isdir(cand) and os.path.isdir(os.path.join(cand, "docs")):
                     return cand
     return None

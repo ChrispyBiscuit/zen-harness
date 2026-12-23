@@ -26,7 +26,7 @@ Produces `packaging\out\ZenHarness-Setup-<VERSION>.exe` and its `.sha256`.
 6. smoke test: `zenharness-cli.exe --version`
 7. Inno Setup (`zen-harness.iss`) → the setup exe
 
-Flags: `-SkipUi` (reuse `backend/web_dist`), `-SkipFreeze` (reuse `out/dist`, e.g. after changing only the installer
+Flags: `-Venv <dir>` (a venv elsewhere, e.g. in a git worktree), `-SkipUi` (reuse `backend/web_dist`), `-SkipFreeze` (reuse `out/dist`, e.g. after changing only the installer
 script).
 
 ## What is deliberately not in the installer

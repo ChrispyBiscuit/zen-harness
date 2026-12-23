@@ -1,7 +1,7 @@
 # Troubleshooting
 
 First step for any problem: **Help → Copy diagnostics** — it copies versions, your GPU, paths and the last log lines
-(tokens and keys removed). Paste that into a bug report.
+(tokens and keys removed). Paste that into a bug report. On a Linux server, start with `zazen doctor` and `zazen logs`.
 
 ## The app doesn't open / the window is blank
 - Wait 10–20 seconds on the first start (it unpacks and starts its server).

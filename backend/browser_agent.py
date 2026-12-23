@@ -100,6 +100,16 @@ class BrowserError(Exception):
 def _kill_stale_profile():
     """End browser processes still holding agent_browser_profile (left by a crash)."""
     import subprocess
+    if os.name != "nt":
+        import psutil
+        for p in psutil.process_iter(["cmdline"]):
+            try:
+                if any(a == f"--user-data-dir={PROFILE}" for a in p.info["cmdline"] or []):
+                    p.kill()
+            except psutil.Error:
+                pass
+        time.sleep(1.0)
+        return
     script = (f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{PROFILE}*' }} | "
               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
     try:
@@ -215,7 +225,9 @@ class BrowserManager:
         self.last_viewer = 0.0         # last time the UI asked for a frame
         # headless browsers get captchas, "Access Denied" or junk results from most sites; a normal window
         # parked off-screen does not (LWS_BROWSER_HEADLESS=1 restores headless)
-        self.headless = os.environ.get("LWS_BROWSER_HEADLESS") == "1"
+        # (a Linux server has no screen to park a window on: headless, unless a display such as Xvfb is set)
+        self.headless = os.environ.get("LWS_BROWSER_HEADLESS") == "1" or \
+            (os.name != "nt" and not os.environ.get("DISPLAY"))
         self.listeners = []            # fn(event, info)
         self.lock = threading.Lock()
 
@@ -306,14 +318,20 @@ class BrowserManager:
                      "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]
         opts = dict(user_data_dir=PROFILE, headless=self.headless, viewport={"width": VIEW_W, "height": VIEW_H},
                     args=args, locale="en-US")
+        # Linux: Playwright's own full Chromium (not its cut-down headless shell), else an installed Chrome
+        first = "msedge" if os.name == "nt" else "chromium"
         try:
-            self.ctx = self.pw.chromium.launch_persistent_context(channel="msedge", **opts)
-        except Exception:
+            self.ctx = self.pw.chromium.launch_persistent_context(channel=first, **opts)
+        except Exception as e:
+            err = e
             _kill_stale_profile()          # a crashed earlier run can leave the profile locked
             try:
-                self.ctx = self.pw.chromium.launch_persistent_context(channel="msedge", **opts)
+                self.ctx = self.pw.chromium.launch_persistent_context(channel=first, **opts)
             except Exception:
-                self.ctx = self.pw.chromium.launch_persistent_context(channel="chrome", **opts)
+                try:
+                    self.ctx = self.pw.chromium.launch_persistent_context(channel="chrome", **opts)
+                except Exception:
+                    raise err
         self.ctx.on("page", self._on_new_page)
         try:
             self.ctx.add_init_script(ERR_JS)          # every page: uncaught errors with file:line (syntax errors too)

@@ -39,6 +39,7 @@ paste into `claude_desktop_config.json`:
   }
 }
 ```
+(On a Linux server the command is `zazen mcp`: see [Zazen on a Linux server](linux-server.md).)
 Restart Claude Desktop. The stdio bridge reads the port and token itself and starts Zazen if it isn't running.
 
 ### Claude Code

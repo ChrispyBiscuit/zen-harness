@@ -1,16 +1,18 @@
 # Builds the Zazen installer: UI -> licences -> frozen app (PyInstaller) -> setup.exe (Inno Setup).
 # No llama.cpp and no model inside: first-run setup downloads the runtime for the PC's GPU (backend/setup_api.py).
-#   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 [-SkipUi] [-SkipFreeze] [-LlamaDir <dir: licence text only>]
+#   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 [-SkipUi] [-SkipFreeze] [-LlamaDir <dir: licence text only>] [-Venv <dir>]
 # Output: packaging\out\ZenHarness-Setup-<version>.exe (+ .sha256)
 param(
     [switch]$SkipUi,
     [switch]$SkipFreeze,
-    [string]$LlamaDir = $(if ($env:LLAMA_CPP_DIR) { $env:LLAMA_CPP_DIR } else { Join-Path $env:USERPROFILE "llama.cpp" })
+    [string]$LlamaDir = $(if ($env:LLAMA_CPP_DIR) { $env:LLAMA_CPP_DIR } else { Join-Path $env:USERPROFILE "llama.cpp" }),
+    [string]$Venv = ""        # a venv elsewhere, e.g. when building from a git worktree
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Out = Join-Path $PSScriptRoot "out"
-$Py = Join-Path $Root "backend\venv\Scripts\python.exe"
+if (-not $Venv) { $Venv = Join-Path $Root "backend\venv" }
+$Py = Join-Path $Venv "Scripts\python.exe"
 $Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
 New-Item -ItemType Directory -Force $Out | Out-Null
 Write-Host "== Zazen $Version"
@@ -26,7 +28,7 @@ if (-not $SkipUi) {
 }
 
 # 2. third-party licences -> backend\licenses
-& $Py (Join-Path $PSScriptRoot "gen_licenses.py") --llama $LlamaDir
+& $Py (Join-Path $PSScriptRoot "gen_licenses.py") --llama $LlamaDir --venv $Venv
 if ($LASTEXITCODE) { throw "licence generation failed" }
 
 # 3. Windows version resource for the exes
@@ -59,6 +61,9 @@ $cli = Join-Path $Dist "zenharness-cli.exe"
 $v = & $cli --version
 if ($LASTEXITCODE -or -not ($v -match [regex]::Escape($Version))) { throw "frozen smoke test failed: $v" }
 Write-Host "frozen app reports: $v"
+
+$z = & (Join-Path $Dist "zazen.exe") machines --help
+if ($LASTEXITCODE -or -not ("$z" -match "machines")) { throw "the zazen command does not work in the frozen app: $z" }
 
 # 7. installer
 $Iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") |

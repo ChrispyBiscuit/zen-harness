@@ -9,7 +9,9 @@ import collections
 import copy
 import hmac
 import json
+import os
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -58,16 +60,29 @@ def is_api(conv):
 
 
 # ============================================================================ approval policy (Host hooks)
+def _root(conv):
+    while conv.get("parent") and wb.STORE.get(conv["parent"]):
+        conv = wb.STORE.get(conv["parent"])
+    return conv
+
+
+def job_of(conv):
+    """The paired parent machine's job this chat (or the chat it is a sub-task of) works on, or None. machine_jobs.py"""
+    return _root(conv).get("job") if is_api(conv) else None
+
+
 def apply_cfg(conv, c):
     """Engine config for an API conversation: only the headless allow-list, and read-only when asked."""
     if not is_api(conv):
         return c
-    h = cfg()
-    c["allow_rules"] = copy.deepcopy(h.get("allow_rules") or [])
-    c["permissions"] = "ask"                     # the desktop's permission tier never applies to API runs
-    root = conv
-    while root.get("parent") and wb.STORE.get(root["parent"]):
-        root = wb.STORE.get(root["parent"])
+    h, root = cfg(), _root(conv)
+    job = root.get("job")
+    if job is None:
+        c["allow_rules"] = copy.deepcopy(h.get("allow_rules") or [])
+    elif job.get("model"):                       # (a job keeps the rules this machine's owner always allows)
+        c["model"] = job["model"]
+    # the desktop's permission tier never applies to API runs; "trust" is set on this machine for its parent
+    c["permissions"] = "bypass" if job and job.get("trust") else "ask"
     if root.get("api_read_only"):
         c["plan_mode"] = True
     return c
@@ -78,16 +93,36 @@ def approval_decision(run, req):
     desktop app. Calls matching headless.allow_rules never get here: apply_cfg gives the engine those rules."""
     if not is_api(run.conv):
         return None
-    h = cfg()
+    h, job = cfg(), job_of(run.conv)
+    if job:                                      # the person at the parent answers, for as long as the job may take
+        r = RUNS.get(RUN_BY_CONV.get(_root(run.conv)["id"]))
+        return ("wait", (r.started if r else time.time()) + 60 * job["minutes"])
     if h.get("approval") == "ask":
         return ("wait", time.time() + float(h.get("approval_timeout") or 120))
     log(f"run {RUN_BY_CONV.get(run.conv['id'], '?')}: denied {req.get('name')} (headless approval policy)")
     return "deny"
 
 
+def approval_opened(run, req):
+    """A sub-task's question has no place in the job's own transcript: show it there as a card of its own."""
+    if job_of(run.conv) and run.conv["id"] not in RUN_BY_CONV:
+        on_event(_root(run.conv), "tool_call", {k: req.get(k) for k in ("id", "name", "kind", "desc")})
+        on_event(_root(run.conv), "approval", req)
+
+
+def approval_closed(run, req, decision):
+    if job_of(run.conv):
+        on_event(_root(run.conv), "approval_end", {"id": req.get("id")})
+        if run.conv["id"] not in RUN_BY_CONV:
+            on_event(_root(run.conv), "tool_result", {"id": req.get("id"), "ok": decision != "deny",
+                                                      "text": "Denied." if decision == "deny" else "Allowed; a sub-task is doing it."})
+
+
 # ============================================================================ runs and queue
 class ApiRun:
-    def __init__(self, text, conv_id, title, read_only):
+    def __init__(self, text, conv_id, title, read_only, job=None):
+        self.files = None                                   # {text, images, shown}: the input with its files read in
+        self.job, self.sealed, self.ev_lock = job, 0, threading.Lock()     # job: work from a paired parent (machine_jobs.py)
         self.id = "run_" + uuid.uuid4().hex[:16]
         self.input, self.conv_id, self.title, self.read_only = text, conv_id, title, read_only
         self.status = "queued"
@@ -98,14 +133,30 @@ class ApiRun:
         self.cancel_requested = False
 
     def add_event(self, kind, data):
-        if len(self.events) >= MAX_EVENTS and kind in ("think_delta", "ans_delta"):
+        if len(self.events) >= MAX_EVENTS and kind in ("think_delta", "ans_delta") and not self.job:
             return
-        self.seq += 1
         try:
             data = json.loads(json.dumps(data, default=str))
         except Exception:
             data = {"text": str(data)}
-        self.events.append({"seq": self.seq, "kind": kind, "data": data, "t": time.time()})
+        with self.ev_lock:
+            last = self.events[-1] if self.events else None
+            if self.job and last and last["kind"] == kind and last["seq"] > self.sealed:
+                # nobody has read the last one yet: a long job keeps every word without an event for each
+                if kind in ("think_delta", "ans_delta") and set(data) == set(last["data"]) == {"text"} and len(last["data"]["text"]) < 8000:
+                    last["data"]["text"] += data["text"]
+                    return
+                if kind in ("stats", "context"):
+                    last["data"] = data
+                    return
+            self.seq += 1
+            self.events.append({"seq": self.seq, "kind": kind, "data": data, "t": time.time()})
+
+    def take(self, since):
+        """The events after `since`; from now on they stay as they are."""
+        with self.ev_lock:
+            self.sealed = self.seq
+            return self.events[max(0, since):]             # nothing is skipped in a job, so event n is at n - 1
 
     @property
     def finished(self):
@@ -144,7 +195,7 @@ def on_event(conv, kind, d):
         r.add_event(kind, d)
 
 
-def submit(text, conv_id=None, title=None, read_only=False):
+def submit(text, conv_id=None, title=None, read_only=False, job=None, files=None):
     """Queue a run. -> ApiRun. Raises ValueError (bad input) / OverflowError (queue full) / KeyError (no conv)."""
     text = (text or "").strip()
     if not text:
@@ -154,7 +205,8 @@ def submit(text, conv_id=None, title=None, read_only=False):
     with LOCK:
         if len(QUEUE) >= int(cfg().get("max_queue") or 20):
             raise OverflowError("queue is full")
-        r = ApiRun(text, conv_id, (title or text)[:48], bool(read_only))
+        r = ApiRun(text, conv_id, (title or text)[:48], bool(read_only), job)
+        r.files = files
         RUNS[r.id] = r
         while len(RUNS) > KEEP_RUNS:
             old = next(iter(RUNS.values()))
@@ -165,6 +217,12 @@ def submit(text, conv_id=None, title=None, read_only=False):
     log(f"run {r.id} queued ({len(QUEUE)} in queue)")
     start_dispatcher()
     return r
+
+
+def ahead_of(r):
+    """How many wait before this queued run; None once it has started."""
+    with LOCK:
+        return QUEUE.index(r) if r in QUEUE else None
 
 
 def cancel(r):
@@ -191,14 +249,24 @@ def _start(r):
             conv["api_read_only"] = True
         else:
             conv.pop("api_read_only", None)
-        conv["messages"].append({"role": "user", "content": r.input, "t": time.time(), "via": "api"})
+        if r.job:
+            conv["job"] = r.job
+        else:
+            conv.pop("job", None)
+        conv["messages"].append({"role": "user", "content": r.input, "t": time.time(), "via": "machine" if r.job else "api",
+                                 **({"attachments": r.files["shown"], "model_content": r.files["text"]} if r.files else {})})
         conv["updated"] = time.time()
     wb.STORE.touch(conv, meta=True)
     r.status, r.started = "running", time.time()
     RUN_BY_CONV[conv["id"]] = r.id
     CURRENT[0] = r
+    if r.job:
+        sys.modules["machine_jobs"].changed(r)
     try:
-        wb.HOST.start_agent(conv, r.input)
+        if r.files:
+            wb.HOST.start_agent(conv, r.files["text"], r.files["images"] or None)
+        else:
+            wb.HOST.start_agent(conv, r.input)
         r.host_run = wb.HOST.runs.get(conv["id"])
         log(f"run {r.id} started in conversation {conv['id']}")
     except Exception as e:
@@ -212,15 +280,17 @@ def _finish(r, status, error=""):
         status = "stopped" if final == "(stopped)" else ("failed" if final.startswith("⚠") else "done")
         if r.cancel_requested:
             status = "cancelled"
-    r.status, r.ended = status, time.time()
     r.result = "" if final == "(stopped)" else final
     if status == "failed" and not error:
         error = final.lstrip("⚠ ").strip()
-    r.error = error
+    r.error = error or r.error
+    r.status, r.ended = status, time.time()                # last: whoever sees it finished also sees the result
     RUN_BY_CONV.pop(r.conv_id, None)
     if CURRENT[0] is r:
         CURRENT[0] = None
     r.add_event("end", {"status": status})
+    if r.job:
+        sys.modules["machine_jobs"].changed(r)
     log(f"run {r.id} {status} after {r.ended - (r.started or r.ended):.1f}s")
 
 
@@ -231,10 +301,10 @@ def _tick():
             hr = r.host_run
             if hr is None or hr.done:
                 _finish(r, None)
-            elif r.started and time.time() - r.started > 60 * float(cfg().get("max_run_minutes") or 30):
+            elif r.started and time.time() - r.started > 60 * float(r.job["minutes"] if r.job else cfg().get("max_run_minutes") or 30):
                 if not r.cancel_requested:
-                    log(f"run {r.id} hit max_run_minutes: stopping it")
-                    r.error = "stopped: exceeded max_run_minutes"
+                    log(f"run {r.id} hit its time limit: stopping it")
+                    r.error = f"stopped: its {r.job['minutes']} minutes are up" if r.job else "stopped: exceeded max_run_minutes"
                     r.cancel_requested = True
                     wb.HOST.stop(r.conv_id)
         if CURRENT[0] is None and QUEUE and not STATE["paused"] and not wb.HOST.runs_active():
@@ -353,6 +423,42 @@ def check_token(req):
     return bool(tok) and hmac.compare_digest(got.encode(), tok.encode())
 
 
+def _peer_uid(ip, port):
+    """Linux: the user id that owns the other end of a loopback connection (the kernel's own socket table), or None."""
+    import socket
+    want = "%08X:%04X" % (int.from_bytes(socket.inet_aton(ip), sys.byteorder), port)
+    with open("/proc/net/tcp") as f:
+        next(f)
+        for line in f:
+            p = line.split()
+            if p[1] == want:
+                return int(p[7])
+    return None
+
+
+def _same_user(req):
+    """The app UI has no login: on this PC, whoever can reach it is its user. A Linux server can have other accounts,
+    and any of them could reach 127.0.0.1, so only this account and root are let in. An SSH tunnel counts as the user
+    who opened it (sshd forwards as that user)."""
+    if os.name == "nt" or os.environ.get("LWS_ALLOW_LOCAL_USERS") == "1":
+        return True
+    tr = req.transport
+    if tr is None:
+        return False
+    ok = getattr(tr, "_zen_same_user", None)
+    if ok is None:
+        try:
+            ip, port = tr.get_extra_info("peername")[:2]
+            ok = _peer_uid(ip.removeprefix("::ffff:"), port) in (os.getuid(), 0)
+        except (OSError, TypeError, ValueError):
+            ok = False
+        try:
+            tr._zen_same_user = ok                    # once per connection
+        except AttributeError:
+            pass
+    return ok
+
+
 @web.middleware
 async def middleware(req, handler):
     path = req.path
@@ -361,6 +467,8 @@ async def middleware(req, handler):
     if not (api or mcp):
         if not _is_loopback(req):                      # the UI and /api/* never answer other devices
             return _err(403, "the app UI is only available on this computer")
+        if not _same_user(req):
+            return _err(403, "the app UI only answers the account it runs under (LWS_ALLOW_LOCAL_USERS=1 lifts this)")
         if not _ui_origin_ok(req):
             # a web page in the user's normal browser could otherwise open ws://127.0.0.1:8765/ws (websockets
             # ignore CORS: chats, settings, token) or fire "simple" POSTs at /api/send (agent runs with a shell)

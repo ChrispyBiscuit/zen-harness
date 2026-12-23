@@ -19,6 +19,7 @@ import sys
 from aiohttp import web
 
 import paths
+import osproc
 
 routes = web.RouteTableDef()
 _SLUG = re.compile(r"^[a-z0-9-]{1,60}$")
@@ -69,7 +70,7 @@ def gpu_info():
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,driver_version",
                               "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8,
-                             creationflags=0x08000000).stdout.strip()
+                             creationflags=osproc.NO_WINDOW).stdout.strip()
         if out:
             name, total, used, driver = [x.strip() for x in out.splitlines()[0].split(",")]
             return {"name": name, "vram_mib": int(float(total)), "vram_used_mib": int(float(used)), "driver": driver}
@@ -95,7 +96,8 @@ def about():
     import llama_local
     return {"name": "Zazen", "version": version(), "frozen": paths.FROZEN, "folders": folders(),
             "llama_cpp_found": llama_local.available(), "gpu": gpu_info(), "ram_mib": ram_mib(),
-            "python": platform.python_version(), "windows": platform.version()}
+            "python": platform.python_version(), "windows": platform.version(),
+            "os": f"Windows {platform.version()}" if osproc.WINDOWS else f"{osproc.os_name()} (kernel {platform.release()})"}
 
 
 _SECRET_RX = re.compile(r"(sk-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|csk-[a-z0-9]{12,}|gsk_[A-Za-z0-9]{12,}|"
@@ -123,7 +125,7 @@ def diagnostics(settings):
     ag = (settings or {}).get("agent") or {}
     hl = (settings or {}).get("headless") or {}
     lines = [f"Zazen {a['version']} ({'installed' if a['frozen'] else 'dev checkout'})",
-             f"Windows {a['windows']} · Python {a['python']} · RAM {a['ram_mib']} MiB",
+             f"{a['os']} · Python {a['python']} · RAM {a['ram_mib']} MiB",
              f"GPU: {a['gpu'] or 'none detected (CPU only)'}",
              f"llama.cpp found: {a['llama_cpp_found']}",
              "Folders: " + ", ".join(f"{k}={v}" for k, v in a["folders"].items()),
@@ -131,6 +133,7 @@ def diagnostics(settings):
              + ", ".join(sorted((ag.get('model_overrides') or {}).keys())),
              f"API: rest={hl.get('api_enabled', True)} mcp={hl.get('mcp_enabled', True)} lan={hl.get('lan', False)}",
              "", "---- app_server.log (tail) ----", _tail(os.path.join(paths.logs_dir(), "app_server.log")),
+             "---- headless_service.log (tail) ----", _tail(os.path.join(paths.logs_dir(), "headless_service.log")),
              "---- model server log (tail) ----", _tail(paths.data("llama_state", "swarm_server.log"), 60)]
     return redact("\n".join(lines), extra=[hl.get("token") or ""])
 
@@ -267,7 +270,8 @@ async def api_open(req):
     if not d:
         return web.json_response({"error": "unknown folder"}, status=400)
     os.makedirs(d, exist_ok=True)
-    os.startfile(d)                                    # noqa: S606 — a folder we chose, opened in Explorer
+    if not osproc.open_path(d):                        # a server: no desktop to open it on
+        return web.json_response({"error": f"this computer has no desktop; the folder is {d}", "path": d}, status=409)
     return web.json_response({"ok": True, "path": d})
 
 

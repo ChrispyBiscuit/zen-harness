@@ -69,9 +69,12 @@ Type: files; Name: "{userdesktop}\Zen Harness.lnk"
 Type: files; Name: "{userstartup}\Zen Headless Harness.lnk"
 
 [Run]
+; the zazen command, in every terminal
+Filename: "{app}\zazen.exe"; Parameters: "path on"; Flags: runhidden
 Filename: "{app}\ZenHarness.exe"; Description: "Start Zazen now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{app}\zazen.exe"; Parameters: "path off"; Flags: runhidden; RunOnceId: "zazenpath"
 ; stop ONLY processes running from this installation (ZenHarness.exe, zenharness-cli.exe, its llama-server.exe).
 ; Never kill by image name: a name-based taskkill once stopped another copy's model server on the same PC.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith('{app}\', [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force"""; Flags: runhidden; RunOnceId: "StopOwnProcesses"

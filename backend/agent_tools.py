@@ -34,7 +34,8 @@ READ, NET, WRITE, EXEC, INPUT, MCP = "read", "net", "write", "exec", "input", "m
 # background processes and threads. CLOUD (sending context to the OpenAI advisor) asks.
 NOTE, CONTROL, CLOUD = "note", "control", "cloud"
 import paths
-from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
+import osproc
+from osproc import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 TRACKERS = paths.data("agent_trackers")
 MEMORY_FILE = paths.data("agent_memory.md")
 SCREEN_TOOLS = {"screen_size", "list_windows", "screenshot", "mouse_move", "mouse_click", "mouse_drag",
@@ -55,7 +56,7 @@ BLOCKED = [r"\bformat\s+[a-z]:", r"\bformat-volume\b", r"\bclear-disk\b", r"\bdi
 
 
 APP_PORTS = (8765, 8099, 8100, 8101)        # the app's backend and its model servers — never for the user's projects
-_KILL_RX = re.compile(r"\b(stop-process|spps|taskkill|kill)\b", re.I)
+_KILL_RX = re.compile(r"\b(stop-process|spps|taskkill|kill|pkill|killall|fuser|systemctl)\b", re.I)
 
 
 def protected_reason(command):
@@ -67,10 +68,19 @@ def protected_reason(command):
     low = command.lower()
     why = ("That would stop this app's own {what} (it runs this conversation). Don't stop it — if a port you want is "
            f"taken, use another one (the app uses ports {', '.join(map(str, APP_PORTS))}).")
-    if re.search(r"llama-server|app_web|web_backend", low):
+    if re.search(r"llama-server|app_web|web_backend|headless\.py|\bzazen(\.service)?\b", low) and not re.search(
+            r"systemctl\s+(--user\s+)?(status|show|is-active|is-enabled|cat)\b", low):
         return why.format(what="model server or backend")
     if re.search(r"(get-process|gps|ps)\s+(-name\s+)?['\"]?pythonw?\b|/im\s+pythonw?(\.exe)?\b", low):
         return why.format(what="backend (it is a Python process)")
+    if os.name != "nt":
+        if re.search(r"\b(pkill|killall)\b[^;&|\n]*\bpython", low):
+            return why.format(what="backend (it is a Python process)")
+        if re.search(r"\bkill\s+(-\w+\s+)*(--\s+)?-1\b(?!\d)", low) and re.search(r"\bkill\b.*\s-1\s*($|[;&|])", low):
+            return why.format(what="processes (all of yours at once)")
+        m = re.search(r"\bfuser\b[^;&|\n]*-\w*k", low)
+        if m and any(re.search(rf"\b{p}\b", low) for p in APP_PORTS):
+            return why.format(what="server")
     pids = {int(x) for x in re.findall(r"\b\d{2,7}\b", low)}
     if not pids:
         return None
@@ -89,7 +99,8 @@ def protected_reason(command):
         import psutil
         for p in psutil.process_iter(["pid", "name", "cmdline"]):
             cl = " ".join(p.info.get("cmdline") or []).lower()
-            if "llama-server" in (p.info.get("name") or "").lower() or "app_web.py" in cl or "web_backend" in cl:
+            if "llama-server" in (p.info.get("name") or "").lower() or "app_web.py" in cl or "web_backend" in cl \
+                    or "headless.py" in cl:
                 protected.add(p.info["pid"])
     except Exception:
         pass
@@ -147,7 +158,7 @@ class Ctx:
     def resolve(self, path, must_exist=False):
         path = str(path or "").strip().strip('"')
         if path.lower().startswith("file:///"):
-            path = path[8:]
+            path = path[8:] if os.name == "nt" else path[7:]
         if path and not os.path.isabs(os.path.expanduser(path)) and (self.cwd or self.workspace or self.roots):
             path = os.path.join(self.cwd or work_dir(self) or self.roots[0], path)   # relative: the shell's folder
         p = os.path.abspath(os.path.expanduser(path))
@@ -1276,7 +1287,7 @@ def t_search_text(a, c):
 # ----------------------------------------------------------------------------- shell
 def blocked_reason(command):
     low = command.lower()
-    for pat in BLOCKED:
+    for pat in BLOCKED if os.name == "nt" else osproc.BLOCKED_POSIX:
         if re.search(pat, low):
             return pat
     return None
@@ -1328,8 +1339,7 @@ def _proc_env():
 
 def _kill_tree(proc):
     try:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
-                       timeout=10, creationflags=0x08000000)
+        osproc.kill_tree(proc.pid)
     except Exception:
         proc.kill()
 
@@ -1386,9 +1396,14 @@ def t_powershell(a, c):
         raise ToolError("that command is blocked by the safety policy (it can damage the system)")
     cwd = c.resolve(a.get("cwd"), True) if a.get("cwd") else shell_cwd(c)
     timeout = max(1, min(int(a.get("timeout") or 120), 600))
-    shell = (a.get("shell") or "powershell").lower()
+    shell = (a.get("shell") or "powershell").lower() if os.name == "nt" else "bash"
     script = None
-    if shell == "cmd":
+    if shell == "bash":
+        fd, script = tempfile.mkstemp(suffix=".sh", prefix="agent_")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(osproc.bash_script(cmd.replace("\r\n", "\n"), CWD_MARK))
+        argv = [osproc.bash(), script]
+    elif shell == "cmd":
         argv = ["cmd", "/d", "/s", "/c", cmd]
     else:
         exe = "pwsh" if shell == "pwsh" and shutil.which("pwsh") else "powershell"
@@ -1407,7 +1422,7 @@ def t_powershell(a, c):
     except Exception:
         fl_dir = None
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, creationflags=0x08000000, env=fl_env)
+                            stderr=subprocess.STDOUT, creationflags=osproc.NO_WINDOW, env=fl_env, **osproc.group())
     _bind_to_app(proc)                          # it and what it starts close with the app, however the app ends
     q = queue.Queue()
 
@@ -1441,6 +1456,10 @@ def t_powershell(a, c):
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
             if line.startswith(CWD_MARK):
                 new_cwd = line[len(CWD_MARK):].strip()
+                if out and not out[-1] and os.name != "nt":      # the newline the bash script adds before the mark
+                    out.pop()
+                    if pending:
+                        pending.pop()
             else:
                 out.append(line)
                 pending.append(line)
@@ -1724,6 +1743,8 @@ def _to_real(c, x, y):
 
 def grab_screen(max_w=1280):
     """-> (png_bytes, shot_w, shot_h, scale) of the primary screen."""
+    if os.name != "nt":
+        raise ToolError("this computer has no screen to capture")
     from PIL import ImageGrab
     img = ImageGrab.grab()
     w = img.width
@@ -2887,7 +2908,7 @@ TOOL_GROUPS = [
       "move_path", "trash_path"]),
     ("documents", "create professionally styled Word, Excel, PowerPoint and PDF files (the only way to make them)",
      ["create_document"]),
-    ("shell", "PowerShell commands, long-running background processes, and launching your work for the user to see",
+    ("shell", osproc.SHELL_LABEL + " commands, long-running background processes, and launching your work for the user to see",
      ["powershell", "bg_start", "bg_output", "bg_stop", "bg_list", "http_request", "show_user"]),
     ("web", "offline Wikipedia (instant facts), web search (reads the top pages) and page fetch",
      ["encyclopedia", "web_search", "web_fetch"]),
@@ -2905,7 +2926,7 @@ TOOL_GROUPS = [
     ("memory", "long-term memory and search over past conversations",
      ["memory_search", "memory_save", "memory_update", "memory_delete", "playbook_note"]),
     ("delegation", "hand sub-tasks to background agent threads; fan-out research workers",
-     ["delegate_task", "wait_task", "task_status", "gather", "wait_for_workers"]),
+     ["delegate_task", "wait_task", "task_status", "gather", "wait_for_workers", "list_machines", "fetch_task_file"]),
     ("schedule", "run agent tasks on a schedule (daily, weekdays, chosen days, several times a day, every N days, "
      "monthly, every N hours, once)",
      ["schedule_task", "list_schedules", "update_schedule", "delete_schedule"]),
@@ -3048,8 +3069,11 @@ def t_read_guide(a, c):
     raw = str(a.get("topic") or "").strip()
     if raw.lower().startswith("tool:"):              # a tool's full usage text (sent in brief in every step)
         name = raw.split(":", 1)[1].strip()
+        if name.lower() == osproc.SHELL_TOOL:
+            name = "powershell"
         for n, _kind, desc, params, _fn in BUILTIN:
             if n.lower() == name.lower():
+                n, desc = osproc.for_model(n), osproc.for_model(desc)
                 props = (params or {}).get("properties") or {}
                 lines = [f"# {n}", " ".join(str(desc).split()), "", "Parameters:"]
                 lines += [f"- {k}: {(v or {}).get('description') or (v or {}).get('type') or ''}" for k, v in props.items()]
@@ -3061,7 +3085,7 @@ def t_read_guide(a, c):
     if topic not in available:
         return "Guides: " + ", ".join(available) + ". Call read_guide with one of these topics."
     with open(os.path.join(GUIDES_DIR, topic + ".md"), encoding="utf-8") as f:
-        return f.read()
+        return osproc.for_model(f.read())
 
 
 def t_create_document(a, c):
@@ -3627,7 +3651,8 @@ def _app_pids():
         import psutil
         for q in psutil.process_iter(["pid", "name", "cmdline"]):
             cl = " ".join(q.info.get("cmdline") or []).lower()
-            if "llama-server" in (q.info.get("name") or "").lower() or "app_web.py" in cl or "web_backend" in cl:
+            if "llama-server" in (q.info.get("name") or "").lower() or "app_web.py" in cl or "web_backend" in cl \
+                    or "headless.py" in cl:
                 out.add(q.info["pid"])
     except Exception:
         pass
@@ -3779,7 +3804,7 @@ def t_trace_call(a, c):
     try:
         r = subprocess.run([*_python_exe(), script, path, expr, str(int(a.get("max_lines") or 300))],
                            capture_output=True, text=True, timeout=int(a.get("timeout") or 60), encoding="utf-8",
-                           errors="replace", creationflags=0x08000000,
+                           errors="replace", creationflags=osproc.NO_WINDOW,
                            env=dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8"))
         out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
     except subprocess.TimeoutExpired as e:
@@ -3972,20 +3997,28 @@ def t_show_user(a, c):
         ext = os.path.splitext(p)[1].lower()
         folder = os.path.dirname(p)
         if ext in (".html", ".htm", ".svg"):
-            url = "file:///" + p.replace("\\", "/")
+            url = "file:///" + p.replace("\\", "/").lstrip("/")
             st = _bwrap(lambda: _bm().goto(url), url)
             _bdisplay(c, "open", url, st)
             return f"Opened {p} in the Browser panel for the user."
         if ext == ".py":
             cmd = f'python "{p}"'
-        elif ext in (".bat", ".cmd"):
+        elif os.name != "nt" and (ext == ".sh" or os.access(p, os.X_OK)):
+            cmd = p
+        elif os.name == "nt" and ext in (".bat", ".cmd"):
             cmd = f'cmd /c "{p}"'
-        elif ext in (".exe", ".ps1"):
+        elif os.name == "nt" and ext in (".exe", ".ps1"):
             cmd = f'& "{p}"'
         else:                                         # documents, images, media: the user's default app
-            os.startfile(p)
+            if not osproc.open_path(p):
+                return (f"This computer is a server with no screen, so the file can't be opened on it. The user can see "
+                        f"it in the app: link it in your reply as [{os.path.basename(p)}]({p}).")
             return f"Opened {p} in its default app on the user's screen."
         cwd = folder
+        if cmd and os.name != "nt":
+            import shlex
+            q = shlex.quote(p)
+            cmd = {".py": f"python {q}", ".sh": f"bash {q}"}.get(ext, q)
     else:
         if blocked_reason(cmd):
             raise ToolError("that command is blocked by the safety policy (it can damage the system)")
@@ -4093,11 +4126,17 @@ def t_delegate_task(a, c):
     if not task:
         raise ToolError("describe the task to delegate")
     title = str(a.get("title") or task.split("\n")[0])[:60]
+    where = {k: str(a[k]) for k in ("machine", "model", "prefer") if a.get(k)}
+    if a.get("files"):
+        where["files"] = [c.resolve(p, must_exist=True) for p in (a["files"] if isinstance(a["files"], list) else [a["files"]])]
+    if where and "machine" not in where:
+        raise ToolError(f"{', '.join(where)}: only with 'machine'. A sub-task on this machine uses its files and current model")
     info = _host(c).delegate(task=task, title=title, context=str(a.get("context") or ""),
-                             parent=c.conv_id)
+                             parent=c.conv_id, **where)
     c.display = {"type": "delegate", "task_id": info["id"], "title": title, "task": task,
                  "conv_id": info.get("conv_id")}
-    return (f"started task {info['id']} in a new thread '{title}'. It runs in the background with its "
+    on = f" on {info['machine']}" if info.get("machine") else ""
+    return (f"started task {info['id']}{on} in a new thread '{title}'. It runs in the background with its "
             f"own context. Keep working; call wait_task('{info['id']}') when you need its result, or "
             f"task_status to check on it.")
 
@@ -4392,6 +4431,33 @@ def t_wait_task(a, c):
     return _task_text(info)
 
 
+def t_fetch_task_file(a, c):
+    p = c.resolve(a["path"])
+    if os.path.isdir(p):
+        raise ToolError("'path' is a folder: give the file name to save as")
+    old = os.path.exists(p)
+    if old:
+        _backup(p)
+    _host(c).fetch_task_file(str(a.get("id")), str(a.get("file") or ""), p)
+    c.changed[p] = "edited" if old and c.changed.get(p) != "created" else "created"
+    return f"saved to {p} ({os.path.getsize(p):,} bytes)" + (", replacing the file that was there" if old else "")
+
+
+def t_list_machines(a, c):
+    return _host(c).machines()
+
+
+def _has_machines(ctx):
+    """Is this the parent of paired machines? (machines.py)"""
+    if ctx.is_subagent or not hasattr(ctx.host, "machines"):
+        return False
+    try:
+        import machines
+        return machines.has_children()
+    except (OSError, ValueError):
+        return False
+
+
 def t_task_status(a, c):
     h = _host(c)
     if a.get("id"):
@@ -4648,6 +4714,8 @@ _SAFE_METHODS = {"tostring", "trim", "trimstart", "trimend", "split", "replace",
 
 def is_safe_command(cmd):
     """True if every statement in a PowerShell command only reads (conservative: unknown = unsafe)."""
+    if os.name != "nt":
+        return osproc.is_safe_bash(cmd)
     c = str(cmd or "").strip()
     if not c or len(c) > 2000:
         return False
@@ -4708,7 +4776,7 @@ def rule_matches(rules, name, args):
     target = rule_target(name, args).lower()
     multi = name in ("powershell", "bg_start") and ("\n" in str((args or {}).get("command", "")))
     for r in rules or []:
-        if r.get("tool") not in (name, "*"):
+        if r.get("tool") not in (name, "*") and not (name == "powershell" and r.get("tool") == osproc.SHELL_TOOL):
             continue
         pat = str(r.get("pattern", "*")).lower()
         if multi and pat != "*":
@@ -4728,7 +4796,7 @@ def suggest_rule(name, args):
         if not toks or "\n" in str(a.get("command", "")) or re.search(r"[;&|]", cmd):
             return {"tool": name, "pattern": cmd}
         multi = {"git", "npm", "pip", "pip3", "python", "py", "node", "dotnet", "cargo", "docker", "winget",
-                 "choco", "uv", "yarn", "pnpm", "npx", "go", "ollama"}
+                 "choco", "uv", "yarn", "pnpm", "npx", "go", "ollama", "python3", "apt", "apt-get", "systemctl", "sudo", "make"}
         head = toks[:2] if toks[0].lower() in multi and len(toks) > 1 else toks[:1]
         return {"tool": name, "pattern": " ".join(head).lower() + (" *" if len(toks) > len(head) else "")}
     if a.get("path"):
@@ -4737,7 +4805,8 @@ def suggest_rule(name, args):
 
 
 def rule_label(r):
-    return f"{r.get('tool')}: {r.get('pattern')}"
+    tool = osproc.SHELL_TOOL if r.get("tool") == "powershell" else r.get("tool")
+    return f"{tool}: {r.get('pattern')}"
 
 
 # ----------------------------------------------------------------------------- registry
@@ -5171,6 +5240,12 @@ BUILTIN = [
      _obj({"id": S, "timeout": I}, ["id"]), t_wait_task),
     ("task_status", READ, "Status, tracker and result of a delegated task (or all tasks if no id).",
      _obj({"id": S}), t_task_status),
+    ("fetch_task_file", WRITE, "Copy a file made by a delegated task on another machine to this one: id of the task, file = its "
+     "path there (the task's report lists them), path = where to save it here.",
+     _obj({"id": S, "file": S, "path": S}, ["id", "file", "path"]), t_fetch_task_file),
+    ("list_machines", READ, "The other machines paired with this one, and for each: free or busy, hardware, and every model "
+     "it has with its size, context, image support and measured output speed (tok/s); this machine's models too. Use it "
+     "when the user asks about their machines or which model or machine suits a job.", _obj({}), t_list_machines),
     ("consult_advisor", CLOUD, "Ask a stronger cloud model (OpenAI) for advice when you are stuck: "
      "repeated failures, an error you don't understand, or a plan you are unsure about. It sees a "
      "summary of this chat. Ask one specific question.", _obj({"question": S}, ["question"]),
@@ -5344,12 +5419,20 @@ class Registry:
                 continue
             if name in GROUP_DELEGATE and (not delegate or ctx.is_subagent):
                 continue
+            if name in ("list_machines", "fetch_task_file") and not _has_machines(ctx):
+                continue
             if name == "consult_advisor" and not advisor:
                 continue
             if name in ("gather", "wait_for_workers") and (not fanout or ctx.is_subagent):
                 continue
             if getattr(ctx, "web_off", False) and is_web_tool(name):
                 continue
+            if name == "delegate_task" and _has_machines(ctx):
+                desc += (" It can also run on a paired machine: set 'machine' (and 'model', from list_machines, or leave it out for "
+                         "that machine's current one). machine='auto' takes a free one: prefer='fast' for the quickest model, 'large' for "
+                         "the biggest. That machine doesn't see the files here: list the ones it needs in 'files'.")
+                params = dict(params, properties={**params["properties"], "machine": S, "model": S, "files": {"type": "array", "items": S},
+                                                  "prefer": {"type": "string", "enum": ["fast", "large"]}})
             self._add(name, kind, desc, params, fn)
         ctx.enable_screen = self.add_screen
         if mcp:
@@ -5363,6 +5446,11 @@ class Registry:
                     "fn": None}
 
     def _add(self, name, kind, desc, params, fn):
+        if os.name != "nt" and (name in SCREEN_TOOLS or name == "enable_screen_control"):
+            return                             # a server: no screen, mouse or keyboard to offer
+        desc = osproc.for_model(desc)
+        if name == "powershell" and os.name != "nt":
+            params = dict(params, properties={k: v for k, v in params["properties"].items() if k != "shell"})
         self.by_name[name] = {"name": name, "kind": kind, "description": desc, "parameters": params,
                               "fn": fn}
 
@@ -5393,7 +5481,7 @@ class Registry:
                 # Preserve parameter names, types, required fields, enums and defaults.
                 # The full prose remains retrievable via read_guide('tool:<name>').
                 if t["name"] in COMPACT_DESC:
-                    desc = COMPACT_DESC[t["name"]]
+                    desc = osproc.for_model(COMPACT_DESC[t["name"]])
                 elif t["name"] not in {"module_contract", "verify_module", "available_tools"}:
                     desc = brief_description(t["name"], desc, limit=220)
                 if t["name"] == "update_tracker" and isinstance(params, dict):
@@ -5413,7 +5501,8 @@ class Registry:
                                 and isinstance(v, str) and len(v) > 160 else shorten(v))
                             for k, v in value.items()}
                 params = shorten(params)
-            out.append({"type": "function", "function": {"name": t["name"], "description": desc,
+            out.append({"type": "function", "function": {"name": osproc.SHELL_TOOL if t["name"] == "powershell" else t["name"],
+                                                         "description": desc,
                                                          "parameters": params}})
         return out
 
@@ -5674,7 +5763,7 @@ class Registry:
             return {"type": "python", "code": str(a.get("code", ""))[:20000], "output": "", "images": [], "files": [],
                     "sandbox": name == "python_sandbox", "running": True}
         if name == "powershell":
-            return {"type": "terminal", "shell": (a.get("shell") or "powershell").lower(),
+            return {"type": "terminal", "shell": (a.get("shell") or "powershell").lower() if os.name == "nt" else "bash",
                     "cwd": a.get("cwd") or shell_cwd(self.ctx), "command": str(a.get("command", "")),
                     "output": "", "exit": None}
         if name in ("write_file", "edit_file"):
@@ -5708,6 +5797,8 @@ class Registry:
         t = self.by_name.get(name) or {}
         a = self.normalize_args(name, args or {})
         if name == "powershell":
+            if os.name != "nt":
+                return f"{a.get('cwd') or shell_cwd(self.ctx)}$ {a.get('command')}"
             prompt = "C:\\>" if (a.get("shell") or "").lower() == "cmd" else "PS"
             return f"{prompt} {a.get('cwd') or shell_cwd(self.ctx)}> {a.get('command')}"
         if name in ("write_file", "edit_file"):

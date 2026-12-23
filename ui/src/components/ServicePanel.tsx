@@ -1,3 +1,4 @@
+import { isServer } from "@/lib/platform"
 import { useEffect, useState } from "react"
 import { Copy, Plug, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -87,7 +88,7 @@ export function ServicePanel({ h, setH }: { h: Headless; setH: (p: Partial<Headl
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
                 <span data-tone={st.resident ? "success" : "neutral"} className={st.resident ? "text-success" : "text-muted-foreground"}>●</span>{" "}
-                {st.resident ? "Running in the tray" : "Not running — this window's server answers the API until you close it"}
+                {st.resident ? (isServer() ? "Running" : "Running in the tray") : "Not running — this window's server answers the API until you close it"}
                 <span className="text-muted-foreground">
                   {" · "}{st.busy ? `busy: ${st.busy_title || "a task"}` : "idle"}{st.queued ? ` · ${st.queued} queued` : ""}{st.paused ? " · API paused" : ""}
                 </span>
@@ -96,11 +97,11 @@ export function ServicePanel({ h, setH }: { h: Headless; setH: (p: Partial<Headl
             </div>
           )}
         </div>
-        <Toggle checked={!!h.autostart} onChange={(v) => setH({ autostart: v })} label="Run in the background at sign-in"
-          hint={"Runs the Zazen Headless in the tray when you sign in to Windows, with no window: other programs can use it any time. "
-            + "Adds one shortcut to your Startup folder (just your account, no admin; you can also turn it off in Task Manager → Startup apps)."
+        <Toggle checked={!!h.autostart} onChange={(v) => setH({ autostart: v })} label={isServer() ? "Start at boot" : "Run in the background at sign-in"}
+          hint={(isServer() ? "Runs as a systemd service of your account, so it works with nobody signed in." : "Runs the Zazen Headless in the tray when you sign in to Windows, with no window: other programs can use it any time. "
+            + "Adds one shortcut to your Startup folder (just your account, no admin; you can also turn it off in Task Manager → Startup apps).")
             + (st ? (st.autostart_registered ? " Currently on." : " Currently off.") : "")} />
-        <div className="text-caption text-muted-foreground">Without it, other apps can reach Zazen while this window is open; MCP over stdio starts it on demand.</div>
+        <div className="text-caption text-muted-foreground">{isServer() ? "Turning this off doesn't stop the running service: zazen stop does." : "Without it, other apps can reach Zazen while this window is open; MCP over stdio starts it on demand."}</div>
       </Section>
 
       <Section title="Access">
@@ -118,7 +119,7 @@ export function ServicePanel({ h, setH }: { h: Headless; setH: (p: Partial<Headl
           <input type="number" min={1024} max={65535} value={h.port} onChange={(e) => setH({ port: Number(e.target.value) })} className={inputCls + " w-28"} />
         </Field>
         <Toggle checked={!!h.lan} onChange={(v) => setH({ lan: v })} label="Allow other devices on the network"
-          hint="Off: only this PC can connect. On: the API and MCP (never the app itself) answer other devices that have the token; no encryption, so only on a network you trust. Applies after a restart; Windows Firewall will ask." />
+          hint={"Off: only this PC can connect. On: the API and MCP (never the app itself) answer other devices that have the token; no encryption, so only on a network you trust. Applies after a restart" + (isServer() ? " (zazen restart); a firewall such as ufw must allow the port." : "; Windows Firewall will ask.")} />
       </Section>
 
       <Section title="What tasks from other apps may do">

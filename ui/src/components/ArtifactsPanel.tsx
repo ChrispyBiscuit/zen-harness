@@ -3,8 +3,9 @@ import { BarChart3, Code2, Download, Eye, ExternalLink, FileCode2, FileText, Fol
 import { Markdown } from "./Markdown"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { CodeBlock, CopyButton } from "./CodeBlock"
-import { useApp } from "@/lib/store"
+import { useApp, withLocal } from "@/lib/store"
 import { cn } from "@/lib/utils"
+import { reveal, revealLabel } from "@/lib/platform"
 import { api } from "@/lib/api"
 import type { Msg } from "@/lib/types"
 import { CodeIndexSection } from "./CodeIndex"
@@ -242,9 +243,9 @@ export function ArtifactsPanel() {
                 </span>
               </span>
             </button>
-            <button onClick={() => api.open(f.path, "default")} title="Open in its default app" aria-label="Open in its default app"
+            <button onClick={() => withLocal(f.path, (p) => api.open(p, "default"))} title="Open in its default app" aria-label="Open in its default app"
               className="shrink-0 text-faint opacity-0 hover:text-foreground group-hover:opacity-100"><ExternalLink /></button>
-            <button onClick={() => api.open(f.path, "reveal")} title="Show in Explorer" aria-label="Show in Explorer"
+            <button onClick={() => withLocal(f.path, reveal)} title={revealLabel()} aria-label={revealLabel()}
               className="shrink-0 text-faint opacity-0 hover:text-foreground group-hover:opacity-100"><FolderOpen /></button>
           </div>
         ))}

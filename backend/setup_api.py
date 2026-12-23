@@ -11,6 +11,8 @@ Every file is checked against a published SHA-256 before it is used.
 import asyncio
 import hashlib
 import os
+import platform
+import re
 import sys
 import threading
 import time
@@ -19,6 +21,7 @@ import zipfile
 
 from aiohttp import web
 
+import osproc
 import paths
 
 routes = web.RouteTableDef()
@@ -87,7 +90,7 @@ def _profile():
 def existing(prof):
     """A CUDA build the profile already points at (an existing install of PrismML's fork): no download needed."""
     own = paths.resolve_llama_dir(prof.get("llama_dir"))
-    return {"cuda": own} if own and os.path.isfile(os.path.join(own, "llama-server.exe")) else {}
+    return {"cuda": own} if own and os.path.isfile(os.path.join(own, osproc.LLAMA_SERVER)) else {}
 
 
 def report():
@@ -133,7 +136,11 @@ def _libzim(cancel):
     import json
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
     meta = json.load(urllib.request.urlopen("https://pypi.org/pypi/libzim/json", timeout=30))
-    wheel = next((u for u in meta["urls"] if f"-{tag}-{tag}-win_amd64.whl" in u["filename"]), None)
+    if os.name == "nt":
+        rx = rf"-{tag}-{tag}-win_amd64\.whl$"
+    else:
+        rx = rf"-{tag}-{tag}-manylinux\S*_{platform.machine()}\.whl$"
+    wheel = next((u for u in meta["urls"] if re.search(rx, u["filename"])), None)
     if not wheel:
         raise RuntimeError(f"no offline-Wikipedia reader (libzim) for Python {tag}")
     dest = paths.data("pylibs")

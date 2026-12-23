@@ -7,9 +7,13 @@
                  %LOCALAPPDATA%\\ZenHarness; a dev checkout uses the backend folder (git-ignored files).
   models_dir()   GGUF and speech/embedding models. LWS_MODELS_DIR, else <data>\\models when installed, else ~\\models.
   llama_dir()    llama.cpp binaries. LLAMA_CPP_DIR, else <install>\\llama when installed, else ~\\llama.cpp.
+
+On Linux the installer sets LWS_DATA_DIR, LWS_MODELS_DIR and LWS_KIWIX_DIR (docs/linux-server.md).
 """
 import os
 import sys
+
+import osproc
 
 FROZEN = bool(getattr(sys, "frozen", False))
 # bundled resources: PyInstaller unpacks them under sys._MEIPASS (the _internal folder of a onedir build)
@@ -57,7 +61,7 @@ def resolve_llama_dir(p):
     if os.path.isabs(p):
         return p
     for base in (EXE_DIR, HOME):
-        if os.path.isfile(os.path.join(base, p, "llama-server.exe")):
+        if os.path.isfile(os.path.join(base, p, osproc.LLAMA_SERVER)):
             return os.path.join(base, p)
     return os.path.join(EXE_DIR if FROZEN else HOME, p)
 
@@ -105,9 +109,19 @@ def role_command(role):
     return [exe, os.path.join(APP_DIR, script), *args]
 
 
+def agent_venv():
+    """Linux: the Python environment for the agent's own work (<data>/pyenv, made by the installer), so its pip installs
+    never touch the app's environment or Ubuntu's (which refuses them). '' when there is none."""
+    d = data("pyenv", "bin")
+    return d if os.name != "nt" and os.path.isfile(os.path.join(d, "python")) else ""
+
+
 def system_python():
     """A real Python on PATH (not the Microsoft Store alias stub), or ''."""
     import shutil
+    if os.name != "nt":
+        own = agent_venv()
+        return os.path.join(own, "python") if own else (shutil.which("python3") or shutil.which("python") or "")
     p = shutil.which("python") or ""
     return "" if (not p or "windowsapps" in p.lower()) else p
 
@@ -126,6 +140,8 @@ def python_cmd():
 def shim_dir():
     """A folder with python.cmd that runs the bundled interpreter — put on PATH for commands the agent runs when
     the PC has no Python, so `python script.py` works on a fresh machine (pip does not)."""
+    if os.name != "nt":
+        return agent_venv()
     if not FROZEN or system_python():
         return ""
     d = data("shims")

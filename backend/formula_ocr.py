@@ -7,6 +7,7 @@ read(path) is the helper the app calls (subprocess, 120 s limit).
 import json
 import os
 import subprocess
+import osproc
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +19,7 @@ def read(path, timeout=180):
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="", PYTHONIOENCODING="utf-8")
     try:
         p = subprocess.run([sys.executable, os.path.join(HERE, "formula_ocr.py"), path], capture_output=True,
-                           text=True, encoding="utf-8", timeout=timeout, env=env, creationflags=0x08000000)
+                           text=True, encoding="utf-8", timeout=timeout, env=env, creationflags=osproc.NO_WINDOW)
     except subprocess.TimeoutExpired:
         return {"error": "reading the formula took too long"}
     for line in reversed((p.stdout or "").splitlines()):

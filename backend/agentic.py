@@ -32,6 +32,7 @@ import swarm
 from mcp_client import MCPManager
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+import osproc
 import paths
 LOG = paths.data("agent_log.jsonl")
 _OPENAI_NO_REASONING_TOOLS = re.compile(r"^(gpt-6|gpt-5\.6)")
@@ -39,6 +40,8 @@ PRICE = {"gpt-4.1": (2.0, 8.0), "gpt-4.1-nano": (0.10, 0.40), "gpt-5": (1.25, 10
          "gpt-5-nano": (0.05, 0.40), "gpt-6.1-sol": (2.0, 10.0), "gpt-6-sol": (2.0, 10.0), "gpt-6-astra": (10.0, 50.0),
          "gpt-6-luna": (0.10, 0.50), "gpt-5.5": (1.25, 10.0), "gpt-4.1-mini": (0.4, 1.6)}
 REMINDER_TAG = "<system-reminder>"
+USER_NAME = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+MACHINE = os.environ.get("COMPUTERNAME") or __import__("platform").node()
 
 SYSTEM = """You are an agent running directly on the user's Windows PC (user: {user}, machine: \
 {machine}). You have real tools on this PC, and you act through them.
@@ -1472,6 +1475,7 @@ Same name, different entity: treat findings as the same person, company or place
 matches; otherwise present them as separate possible matches.
 Format for a reader who scans: open with the answer itself (a bold one-line takeaway; a short heading first only for long answers). **Bold** the key names, figures and verdicts. Bullets for 3+ items; a table when comparing items on the same attributes; numbered steps for procedures; `code` for commands, file names and exact values; > for quotes; link names inline ([Name](url)) when you have the URL. Short paragraphs; a heading per section only when there are several parts. No preamble, no restating the question, no filler closing.{shapes} Math in LaTeX ($...$ inline, $$...$$ for fractions/limits/sums on their own \
 line); money as $25.{extra}"""
+SYSTEM, LEAN_SYSTEM, BASIC_SYSTEM = (osproc.for_model(t) for t in (SYSTEM, LEAN_SYSTEM, BASIC_SYSTEM))
 
 BASIC_NOTE = ("Basic mode: this is a short task — answer it directly with your tools. No plan, no checklist, no "
               "parallel workers (gather is not available here). At most {budget} steps; {left} left (several tool calls in "
@@ -2317,9 +2321,9 @@ class AgentEngine:
         _log({"bg_gone": gone, "conv": self.ctx.conv_id})
 
     def _verify(self):
-        """The composer's Verify switch (settings agent.verify, on by default): background research and every
+        """The composer's Intensive Fact Verification switch (settings agent.verify, off by default): background research and every
         answer check (math send-backs, the lean fact check, the claim check). Off = answers go out first time."""
-        return self.cfg.get("verify", True) is not False
+        return bool(self.cfg.get("verify"))
 
     def _supplement(self, user_text):
         """Search first, for every message: the background goes on the turn's user message, so the lean pass, the
@@ -2447,7 +2451,7 @@ class AgentEngine:
             extra += "\n\nThe user's instructions for you (they take priority):\n" + custom
         if getattr(self.ctx, "web_off", False):
             extra += "\n" + WEB_OFF_NOTE
-        system = LEAN_SYSTEM.format(user=os.environ.get("USERNAME", "the user"), today=self._today(),
+        system = LEAN_SYSTEM.format(user=USER_NAME or "the user", today=self._today(),
                                     extra=extra, shapes=answer_shapes.TEXT)
         convo = []                      # earlier turns as plain text: no tool calls, results or app reminders
         for m in self.history[:-1]:
@@ -2757,7 +2761,7 @@ class AgentEngine:
             extra += "\n\nThe user's instructions for you (they take priority, except the critical-fact rules):\n" + custom
         if getattr(self.ctx, "web_off", False):
             extra += "\n" + WEB_OFF_NOTE
-        return BASIC_SYSTEM.format(user=os.environ.get("USERNAME", "the user"), today=self._today(),
+        return BASIC_SYSTEM.format(user=USER_NAME or "the user", today=self._today(),
                                    roots="; ".join(self.ctx.roots) or "none", workspace=self._workspace_text(),
                                    extra=extra, shapes=answer_shapes.TEXT)
 
@@ -2938,8 +2942,9 @@ class AgentEngine:
         topic and chat id, so separate chats never share a project folder by accident. Made on first use."""
         if self.ctx.workspace or self.ctx.is_subagent or not self.ctx.roots:
             return
-        root = str(self.cfg.get("workspace_root") or "").strip() or os.path.join(os.path.expanduser("~"), "Documents",
-                                                                                 "Zen Harness")
+        root = str(self.cfg.get("workspace_root") or "").strip() or (
+            os.path.join(os.path.expanduser("~"), "Documents", "Zen Harness") if os.name == "nt"
+            else os.path.join(os.path.expanduser("~"), "zazen"))
         if not self.ctx.inside(os.path.abspath(root)):
             return                                   # the root must be inside an allowed folder
         first = next((m.get("content") for m in self.history if m.get("role") == "user"
@@ -3033,7 +3038,7 @@ class AgentEngine:
             extra += WEB_OFF_NOTE
         s = SYSTEM.format(roots="; ".join(self.ctx.roots), workspace=self._workspace_text(),
                           today=self._today(),
-                          user=os.environ.get("USERNAME", "?"), machine=os.environ.get("COMPUTERNAME", "?"),
+                          user=USER_NAME or "?", machine=MACHINE or "?",
                           cwd=at.shell_cwd(self.ctx) if self.ctx.roots else "?", extra=extra,
                           shapes=answer_shapes.TEXT)
         if self.reg and self._profiled():
@@ -3202,7 +3207,7 @@ class AgentEngine:
             cwd = at.shell_cwd(self.ctx) if self.ctx.roots and not self._basic else ""
             if cwd and (parts or os.path.normcase(cwd) != os.path.normcase(str(self.ctx.workspace or ""))):
                 # here, not in the system prompt: a `cd` used to change the prompt's opening (a full re-read)
-                parts.append(f"Working folder (powershell): {cwd}")
+                parts.append(f"Working folder ({osproc.SHELL_TOOL}): {cwd}")
         except Exception:
             pass
         try:                                 # the shape that suits this question (answer_shapes.hint)
@@ -4112,7 +4117,7 @@ class AgentEngine:
             if m.get("role") in ("tool", "user"):
                 texts.append(t)
                 if m.get("role") == "tool":
-                    for p in re.findall(r"(?:saved at|full text:)\s+([A-Za-z]:[\\/][^\s\]]+?\.txt)", t):
+                    for p in re.findall(rf"(?:saved at|full text:)\s+({osproc.ABS_PATH}[^\s\]]+?\.txt)", t):
                         try:
                             with open(p, encoding="utf-8", errors="replace") as f:
                                 texts.append(f.read(400000))
@@ -5253,7 +5258,7 @@ class AgentEngine:
                     + ". Their first results arrive here by themselves.")
         elif t is None:
             ok, text = False, (f"Unknown tool '{asked}'. Available: {', '.join(self.reg.by_name)}. "
-                               f"For PowerShell / terminal commands use 'powershell'.")
+                               f"For {osproc.SHELL_LABEL} / terminal commands use '{osproc.SHELL_TOOL}'.")
         elif args is None:
             ok, text = False, "The arguments were not valid JSON. Send a JSON object."
         elif self._is_repeat(name, args):
@@ -5585,7 +5590,7 @@ class AgentEngine:
         return None
 
     # ---- the "same attempt, nothing changing" detector
-    _PATH_RX = re.compile(r"[A-Za-z]:[\\/][^\s'\"<>|*?]+\.\w{1,6}")
+    _PATH_RX = re.compile(osproc.ABS_PATH + r"[^\s'\"<>|*?]+\.\w{1,6}")
 
     def _file_effect(self, args):
         """Watch the real contents of every file this turn has touched (paths in arguments and commands): -> True
@@ -5815,8 +5820,8 @@ class AgentEngine:
             lines.append("AGENT'S TRACKER:\n" + at.tracker_prompt(self.ctx.tracker))
         transcript = "\n".join(lines)[-24000:]
         body = {"model": model, "max_completion_tokens": 4000, "messages": [
-            {"role": "system", "content": "You advise a small local AI agent working on a Windows PC through "
-             "PowerShell and file tools. Give concrete, correct next steps (exact PowerShell commands or code "
+            {"role": "system", "content": "You advise a small local AI agent working on a "
+             + (f"{osproc.os_name()} server" if os.name != "nt" else "Windows PC") + f" through {osproc.SHELL_LABEL} and file tools. Give concrete, correct next steps (exact commands or code "
              "where useful). Point out wrong assumptions. Be brief: at most 250 words."},
             {"role": "user", "content": f"Transcript of the agent's work so far:\n{transcript}\n\n"
                                         f"The agent asks: {question}"}]}
@@ -6167,7 +6172,7 @@ class AgentEngine:
             except Exception:
                 r = self._client.chat(**kw)
             return r.message.content or ""
-        body = {"model": model, "messages": messages, "stream": False}
+        body = {"model": model, "messages": osproc.wire_messages(messages), "stream": False}
         headers = {"Content-Type": "application/json"}
         if be == "openai" and (_provider(c) or {}).get("native"):
             msg = _anthropic_call(c, dict(body, max_completion_tokens=max_tokens * 4), None)
@@ -7135,6 +7140,9 @@ Short phrases, no padding. If the message is trivial chat, keep everything minim
                     msg["content"] = msg["content"][:msg["content"].find("<" + name)].strip()
                     _log({"pseudo_call": name, "conv": self.ctx.conv_id})
             if calls and tools:
+                for tc in calls:                       # the app's own name for the shell tool, whatever it was offered as
+                    if tc["function"].get("name") == osproc.SHELL_TOOL:
+                        tc["function"]["name"] = "powershell"
                 msg["content"] = _XMLCALL_RX.sub("", msg["content"])
                 msg["tool_calls"] = calls
                 msg["content"] = _TOOLCALL_RX.sub("", msg["content"]).strip()
@@ -7210,6 +7218,7 @@ Short phrases, no padding. If the message is trivial chat, keep everything minim
             messages = _text_only(messages)        # a server without an image projector rejects the whole request
         if be == "llama" and c.get("strict_template") and not executor:
             messages = _strict_template_messages(messages)
+        messages = osproc.wire_messages(messages)
         body = {"model": model, "messages": messages, "stream": True,
                 "stream_options": {"include_usage": True}}
         if executor:
@@ -7505,6 +7514,12 @@ Short phrases, no padding. If the message is trivial chat, keep everything minim
         if think:
             self.emit("think_end")
         self._record_gen(t_start, gen_n, gen_tm, finish, calls, cut or cut_now or bool(too_long))
+        if gen_tm:
+            try:
+                import model_report
+                model_report.record(model, gen_tm)         # real output speed, for choosing a model
+            except (OSError, ValueError, TypeError):
+                pass
         if held and not calls:                       # a short answer that never reached the release point
             self.emit(delta, text="".join(held))
         if cut:

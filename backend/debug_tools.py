@@ -18,9 +18,10 @@ import sys
 import tempfile
 import threading
 import time
-from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
+import osproc
+from osproc import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 
-NO_WINDOW = 0x08000000
+NO_WINDOW = osproc.NO_WINDOW
 HEADLESS_ENV = {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "QT_QPA_PLATFORM": "offscreen",
                 "MPLBACKEND": "Agg", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTHONIOENCODING": "utf-8", "PYGAME_HIDE_SUPPORT_PROMPT": "1", "FORCE_COLOR": "0", "NO_COLOR": "1"}
@@ -378,7 +379,7 @@ def _stream(argv, cwd, timeout, c, env=None, flight_root=None):
     t0 = time.time()
     stuck_at = ""
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, env=e, creationflags=NO_WINDOW)
+                            stderr=subprocess.STDOUT, env=e, creationflags=NO_WINDOW, **osproc.group())
     _bind_to_app(proc)
     q = queue.Queue()
 
@@ -449,9 +450,8 @@ def _stream(argv, cwd, timeout, c, env=None, flight_root=None):
                     pass
             if why:
                 try:
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
-                                   creationflags=NO_WINDOW)
-                except OSError:
+                    osproc.kill_tree(proc.pid)
+                except Exception:
                     proc.kill()
     rc = proc.wait()
     c._flight_pid = proc.pid

@@ -10,6 +10,7 @@ import re
 import threading
 
 import factcheck
+import osproc
 
 COLUMNS = ["id", "entity", "metric", "value", "num", "unit", "scope", "period", "source_url", "quote", "by", "verified"]
 FIELDS = ["entity", "metric", "value", "unit", "scope", "period", "source_url", "quote"]
@@ -124,7 +125,7 @@ def check(rows, docs):
         if factcheck._URL_RX.match(src):
             k = factcheck._url_key(src)
             doc = docs.get(k) or next((v for dk, v in docs.items() if dk != "*all*" and (dk.startswith(k) or k.startswith(dk))), None)
-        elif re.match(r"[A-Za-z]:[\\/]", src):
+        elif re.match(osproc.ABS_PATH, src):
             doc = docs.get(factcheck._norm_path(src))
         if doc is None:
             out.append("that source was not read in this chat")

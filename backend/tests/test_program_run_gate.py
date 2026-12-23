@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agent_tools as at
 import debug_tools as dbg
+import osproc
 import verification_ledger as vl
 from verification_ledger import Ledger, PolicyError
 
@@ -54,7 +55,7 @@ def test_entry_point_names_the_exact_calls(tmp_path, game):
     cli.mkdir()
     (cli / "main.py").write_text("print('hi')\n")
     assert ledger_for(cli, tmp_path).entry_point() == {
-        "kind": "cli", "how": f"powershell(command='python main.py', cwd='{cli.resolve()}', timeout=30)"}
+        "kind": "cli", "how": f"{osproc.SHELL_TOOL}(command='python main.py', cwd='{cli.resolve()}', timeout=30)"}
 
     lib = tmp_path / "lib"
     lib.mkdir()

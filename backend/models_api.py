@@ -21,6 +21,7 @@ import urllib.request
 from aiohttp import web
 
 import paths
+import osproc
 
 routes = web.RouteTableDef()
 HELPER_RX = re.compile(r"(^mtp-|mmproj)", re.I)
@@ -280,11 +281,14 @@ def start_download(url):
 
 def pick_file():
     """A native Windows 'Open' dialog (the UI is a web page and can't see file paths)."""
+    if os.name != "nt":
+        raise ValueError(f"there is no file dialog on this computer: put the .gguf file in {paths.models_dir()} "
+                         f"(it then shows in this list), or paste its path or download link")
     ps = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; "
           "$d.Filter = 'GGUF models (*.gguf)|*.gguf'; $d.Title = 'Add a model'; "
           "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.FileName) }")
     r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
-                       timeout=600, creationflags=0x08000000)
+                       timeout=600, creationflags=osproc.NO_WINDOW)
     return r.stdout.strip()
 
 
@@ -374,7 +378,10 @@ async def api_test(req):
 
 @routes.post("/api/models/pick")
 async def api_pick(req):
-    return web.json_response({"path": await asyncio.to_thread(pick_file)})
+    try:
+        return web.json_response({"path": await asyncio.to_thread(pick_file)})
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=409)
 
 
 @routes.post("/api/models/download")

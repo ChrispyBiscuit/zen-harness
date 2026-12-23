@@ -25,6 +25,7 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from osproc import SHELL_TOOL
 
 _LOCKS = {}
 _LOCKS_GUARD = threading.Lock()
@@ -255,14 +256,14 @@ class Ledger:
                         +str(r)+"', wait_port=<its port>)"}
         for n in ("main.py","__main__.py","cli.py","app.py","run.py","game.py"):
             if (r/n).is_file():
-                return {"kind":"cli","how":"powershell(command='python "+n+"', cwd='"+str(r)+"', timeout=30)"}
+                return {"kind":"cli","how":SHELL_TOOL+"(command='python "+n+"', cwd='"+str(r)+"', timeout=30)"}
         if (r/"Cargo.toml").is_file() and (r/"src"/"main.rs").is_file():
-            return {"kind":"cli","how":"powershell(command='cargo run', cwd='"+str(r)+"', timeout=120)"}
+            return {"kind":"cli","how":SHELL_TOOL+"(command='cargo run', cwd='"+str(r)+"', timeout=120)"}
         if (r/"go.mod").is_file() and re.search(r"^package main\b",text("main.go"),re.M):
-            return {"kind":"cli","how":"powershell(command='go run .', cwd='"+str(r)+"', timeout=60)"}
+            return {"kind":"cli","how":SHELL_TOOL+"(command='go run .', cwd='"+str(r)+"', timeout=60)"}
         mains=[p.name for p in r.glob("*.py") if not is_test_file(p.name) and "__main__" in text(p.name)]
         if len(mains)==1:
-            return {"kind":"cli","how":"powershell(command='python "+mains[0]+"', cwd='"+str(r)+"', timeout=30)"}
+            return {"kind":"cli","how":SHELL_TOOL+"(command='python "+mains[0]+"', cwd='"+str(r)+"', timeout=30)"}
         return None
 
     def run_needed(self,conv):
@@ -617,7 +618,7 @@ class Ledger:
                                               "runs its tests another way.")
                 argv=[node,"--test","--test-reporter=junit","--test-reporter-destination="+str(report),*sorted(set(paths))]
             else:
-                if getattr(sys,"frozen",False):
+                if getattr(sys,"frozen",False) or os.name!="nt":
                     import paths as runtime
                     py=runtime.python_cmd()
                 else:
@@ -626,7 +627,7 @@ class Ledger:
                 argv=[*py,"-m","pytest",*sorted(set(paths)),"--junitxml="+str(report),"-q","-p","no:cacheprovider"]
             import subprocess
             proc=subprocess.Popen(argv,cwd=str(self.root),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",shell=shell,creationflags=0x08000000 if os.name=="nt" else 0)
-            from llama_local import bind_to_app;bind_to_app(proc)
+            from osproc import bind_to_app;bind_to_app(proc)
             stopped=False
             while True:
                 try:text,_=proc.communicate(timeout=.5);break

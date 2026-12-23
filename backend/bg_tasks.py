@@ -19,7 +19,8 @@ import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 import paths
-from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
+import osproc
+from osproc import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 LOG_DIR = paths.data("agent_bg")
 PIDS_FILE = os.path.join(LOG_DIR, "pids.json")
 MAX_RUNNING = 6
@@ -93,9 +94,15 @@ class BgManager:
             p = BgProc(next(_ids), (name or command.splitlines()[0])[:60], command, cwd, owner, keep)
             self.procs[p.id] = p
         os.makedirs(LOG_DIR, exist_ok=True)
-        fd, p.script = tempfile.mkstemp(suffix=".ps1", prefix="agentbg_")
-        with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
-            f.write(PS_HEAD + command + "\n")
+        fd, p.script = tempfile.mkstemp(suffix=".ps1" if os.name == "nt" else ".sh", prefix="agentbg_")
+        if os.name == "nt":
+            with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
+                f.write(PS_HEAD + command + "\n")
+            argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", p.script]
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(osproc.bash_script(command.replace("\r\n", "\n")))
+            argv = [osproc.bash(), p.script]
         env, p.flight = _proc_env(), None
         try:
             import flight                 # what its threads and request handlers do (bg_output reports it)
@@ -104,9 +111,8 @@ class BgManager:
         except Exception:
             p.flight = None
         p.proc = subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", p.script],
-            cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            creationflags=0x08000000, env=env)
+            argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=osproc.NO_WINDOW, env=env, **osproc.group())
         _bind_to_app(p.proc)                    # a dev server dies with the app even after a crash (atexit doesn't run)
         threading.Thread(target=self._pump, args=(p,), daemon=True).start()
         threading.Thread(target=self._track, args=(p,), daemon=True).start()
@@ -244,8 +250,7 @@ class BgManager:
         if p.running:
             p.stopped_by_user = True
             try:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.proc.pid)], capture_output=True,
-                               timeout=10, creationflags=0x08000000)
+                osproc.kill_tree(p.proc.pid)
             except Exception:
                 p.proc.kill()
             for pid, ct in list(p.tree.items()):        # children that were re-parented or outlived the wrapper

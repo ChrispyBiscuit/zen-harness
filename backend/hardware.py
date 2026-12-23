@@ -1,6 +1,6 @@
 """What this PC can run, for any GPU vendor (plans/hardware-scaling.md).
 
-  gpus()          every display adapter Windows knows: vendor, name, memory, driver (no vendor tools needed)
+  gpus()          every display adapter the system knows: vendor, name, memory, driver (no vendor tools needed)
   primary()       the GPU the model runs on: the largest dedicated one, or the one chosen in settings
   plan(...)       for a model profile: the runtime (CUDA / HIP / Vulkan / SYCL / CPU), the model file, context, cache
                   types and where vision runs, sized for that GPU and this PC's RAM
@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import time
+import osproc
 
 VENDORS = {"10de": "nvidia", "1002": "amd", "1022": "amd", "8086": "intel"}
 MIN_VRAM_MIB = 7680                 # the 8 GB floor (8 GB cards report 8176-8192 MiB)
@@ -25,6 +26,58 @@ BACKENDS = {"nvidia": ["cuda", "vulkan"], "amd": ["hip", "vulkan"], "intel": ["v
 DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
 
 _cache = {"t": 0.0, "gpus": None}
+
+
+def _linux_gpus():
+    """Display adapters from /sys/class/drm (no root, no vendor tools). NVIDIA's memory comes from nvidia-smi and AMD's
+    from the driver; for Intel, the size of the card's memory window (all of it with Resizable BAR on)."""
+    import glob
+    out = []
+
+    def read(p):
+        try:
+            with open(p) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+    seen = set()
+    for dev in sorted(glob.glob("/sys/class/drm/card[0-9]*/device")):
+        real = os.path.realpath(dev)
+        vendor = VENDORS.get(read(os.path.join(dev, "vendor")).lower().removeprefix("0x"))
+        if real in seen or not vendor:
+            continue
+        seen.add(real)
+        mib = int(read(os.path.join(dev, "mem_info_vram_total")) or 0) // 1048576
+        if vendor == "intel":
+            for line in read(os.path.join(dev, "resource")).splitlines():
+                try:
+                    lo, hi, _flags = (int(x, 16) for x in line.split())
+                    mib = max(mib, (hi - lo + 1) // 1048576 if hi else 0)
+                except ValueError:
+                    pass
+        slot = os.path.basename(real)
+        out.append({"vendor": vendor, "name": _pci_name(slot) or f"{vendor.upper()} GPU {slot}", "vram_mib": mib,
+                    "driver": os.path.basename(os.path.realpath(os.path.join(dev, "driver"))),
+                    "device_id": f"{read(os.path.join(dev, 'vendor'))}:{read(os.path.join(dev, 'device'))}",
+                    # Intel's integrated graphics always sits at 00:02.0 and maps shared memory
+                    "integrated": mib < INTEGRATED_MAX_MIB or (vendor == "intel" and slot.endswith("00:02.0"))})
+    if not any(g["vendor"] == "nvidia" for g in out):     # WSL and containers: the card without a DRM node
+        out += [{"vendor": "nvidia", "name": name, "vram_mib": mib, "driver": "", "device_id": "", "integrated": False}
+                for name, mib in _nvidia_smi()]
+    else:                                                 # nvidia-smi knows the names; lspci's differ ("GA104M [...]")
+        cards = [g for g in out if g["vendor"] == "nvidia"]
+        for g, (name, mib) in zip(cards, _nvidia_smi()):
+            g.update(name=name, vram_mib=mib, integrated=False)
+    return out
+
+
+def _pci_name(slot):
+    try:
+        line = subprocess.run(["lspci", "-s", slot], capture_output=True, text=True, timeout=5).stdout.strip()
+        names = re.findall(r"\[([^\]]+)\]", line.split(": ", 1)[1])
+        return names[-1] if names else line.split(": ", 1)[1].split(" (rev")[0]
+    except (OSError, IndexError, subprocess.TimeoutExpired):
+        return ""
 
 
 def _registry_gpus():
@@ -75,7 +128,7 @@ def _nvidia_smi():
     """[(name, total_mib)] from nvidia-smi, or []."""
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout
+                             capture_output=True, text=True, timeout=10, creationflags=osproc.NO_WINDOW).stdout
     except Exception:
         return []
     rows = []
@@ -90,8 +143,8 @@ def gpus(refresh=False):
     """Display adapters, largest dedicated first. Cached for a minute (the registry read is cheap, nvidia-smi isn't)."""
     if not refresh and _cache["gpus"] is not None and time.time() - _cache["t"] < 60:
         return [dict(g) for g in _cache["gpus"]]
-    found = _registry_gpus()
-    smi = _nvidia_smi() if any(g["vendor"] == "nvidia" for g in found) else []
+    found = _registry_gpus() if os.name == "nt" else _linux_gpus()
+    smi = _nvidia_smi() if os.name == "nt" and any(g["vendor"] == "nvidia" for g in found) else []
     for g in found:
         if g["vendor"] == "nvidia":
             hit = next((mib for name, mib in smi if name.lower() in g["name"].lower()

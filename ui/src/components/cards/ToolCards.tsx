@@ -10,9 +10,9 @@ import { showPanel } from "@/lib/dock"
 import { Button } from "@/components/ui/button"
 import { Markdown } from "@/components/Markdown"
 import { CodeBlock, CopyButton } from "@/components/CodeBlock"
-import { api, rawUrl } from "@/lib/api"
+import { api } from "@/lib/api"
 import { basename, dirname } from "@/lib/paths"
-import { useApp } from "@/lib/store"
+import { imageUrl, useApp } from "@/lib/store"
 import type { Display, Msg, Tool } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import type { Tone } from "@/lib/tone"
@@ -240,7 +240,7 @@ function TerminalCard({ tool, d, k }: { tool: Tool; d: Display; k: string }) {
   else if (d.exit == null && tool.ok === false) status = <StatusPill tone="destructive">not run</StatusPill>
   else if (d.stopped) status = <StatusPill tone="destructive">{d.stopped}</StatusPill>
   else status = <StatusPill tone={d.exit === 0 ? "success" : "destructive"}>exit {d.exit}{d.seconds != null ? ` · ${d.seconds}s` : ""}</StatusPill>
-  const title = d.shell === "cmd" ? "Command Prompt" : d.shell === "pwsh" ? "PowerShell 7" : "PowerShell"
+  const title = d.shell === "cmd" ? "Command Prompt" : d.shell === "pwsh" ? "PowerShell 7" : d.shell === "bash" ? "bash" : "PowerShell"
   const cmdLines = String(d.command || "").split("\n")
   return (
     <CardShell icon={<Terminal />} tone={tool.awaiting ? "warning" : undefined}
@@ -251,7 +251,7 @@ function TerminalCard({ tool, d, k }: { tool: Tool; d: Display; k: string }) {
       <div ref={ref} className="mono max-h-[420px] overflow-auto border-t border-line-1 bg-code px-(--card-px) py-2.5 text-caption leading-[1.55]">
         {cmdLines.map((c, i) => (
           <div key={i} className="whitespace-pre-wrap break-all">
-            <span className="select-none text-success/80">{i === 0 ? (d.shell === "cmd" ? ">" : "PS>") : ">>"}</span>{" "}
+            <span className="select-none text-success/80">{i === 0 ? (d.shell === "cmd" ? ">" : d.shell === "bash" ? "$" : "PS>") : d.shell === "bash" ? ">" : ">>"}</span>{" "}
             <span className="text-foreground">{c}</span>
           </div>
         ))}
@@ -294,6 +294,7 @@ function DiffCard({ tool, d, k, convId, index }: { tool: Tool; d: Display; k: st
   const expanded = useApp((s) => s.expanded[k])
   const toggle = useApp((s) => s.toggle)
   const rows = useMemo(() => (d.diff ? parseDiff(d.diff) : []), [d.diff])
+  const far = useApp((s) => !!s.convs[convId]?.machine)
   const LIMIT = 40
   const shown = expanded ? rows : rows.slice(0, LIMIT)
   const pending = !!d.pending
@@ -302,6 +303,7 @@ function DiffCard({ tool, d, k, convId, index }: { tool: Tool; d: Display; k: st
   if (pending) right = tool.awaiting ? <StatusPill tone="warning">needs approval</StatusPill>
     : tool.result == null ? <StatusPill tone="info" spin>applying<Elapsed /></StatusPill> : <StatusPill tone="destructive">not applied</StatusPill>
   else if (tool.reverted) right = <StatusPill tone="muted">reverted</StatusPill>
+  else if (far) right = null                     // the file is on another machine: Revert works on files here
   else right = (
     <Button size="xs" variant="ghost" onClick={async () => {
       try {
@@ -492,7 +494,7 @@ function PythonCard({ tool, d, k }: { tool: Tool; d: Display; k: string }) {
       after={<>
         {images.length > 0 && (
           <div className="flex flex-wrap gap-2 border-t border-line-1 p-2">
-            {images.map((p) => <img key={p} src={rawUrl(p)} onClick={() => openFile(p)} className="max-h-80 max-w-full cursor-zoom-in rounded-lg border border-border bg-white object-contain" />)}
+            {images.map((p) => <img key={p} src={imageUrl(p)} onClick={() => openFile(p)} className="max-h-80 max-w-full cursor-zoom-in rounded-lg border border-border bg-white object-contain" />)}
           </div>
         )}
         {files.length > 0 && (
@@ -619,7 +621,7 @@ function ToolCardInner({ msg, convId, index }: { msg: Msg; convId: string; index
             <span className="mono text-caption">{d.detail}</span>
             {d.title && <span className="text-faint"> · {d.title}</span>}
           </div>
-          {d.shot && <img src={rawUrl(d.shot)} className="h-9 w-14 shrink-0 rounded border border-border object-cover object-top" />}
+          {d.shot && <img src={imageUrl(d.shot)} className="h-9 w-14 shrink-0 rounded border border-border object-cover object-top" />}
         </div>
       )
     }
@@ -647,7 +649,7 @@ function ToolCardInner({ msg, convId, index }: { msg: Msg; convId: string; index
     case "image":
       return (
         <div className="flex items-start gap-3 surface-raised rounded-card border border-line-1 bg-surface-1 p-2">
-          <img src={rawUrl(d.path)} className="max-h-40 max-w-60 cursor-pointer rounded-md object-contain" onClick={() => openFile(d.path)} />
+          <img src={imageUrl(d.path)} className="max-h-40 max-w-60 cursor-pointer rounded-md object-contain" onClick={() => openFile(d.path)} />
           <div className="py-1 text-caption text-muted-foreground"><ImageIcon className="mb-1 size-4" />Viewed {basename(d.path)}<br />{d.width}×{d.height}</div>
         </div>
       )

@@ -38,7 +38,7 @@ Zazen is a **harness** built around that problem, tuned on a real 8 GB laptop:
 
 | | Requirement |
 |---|---|
-| Operating system | Windows 10 (22H2) or 11, 64-bit |
+| Operating system | Windows 10 (22H2) or 11, 64-bit; or Ubuntu 22.04 / 24.04 / 26.04 as a [headless server](docs/linux-server.md) |
 | Graphics card | A dedicated card with **8 GB or more** of video memory, up to 16 GB supported |
 | Memory (RAM) | 16 GB |
 | Disk | About 10 GB: the app, the GPU runtime (30–700 MB), the model (5.9 or 7.2 GB). Offline Wikipedia adds 14 GB (optional). |
@@ -66,7 +66,7 @@ Every setting can be changed by hand in **Settings → Hardware**.
 **Speed:** about 15–30 tokens a second on an RTX 3070 laptop, slower as a long task fills the context. Quick
 questions take seconds; building a small app takes from half an hour to a few hours.
 
-**Not supported:** macOS (Apple Silicon is on the roadmap), Linux, and 32-bit Windows.
+**Not supported:** macOS (Apple Silicon is on the roadmap), a desktop window on Linux, and 32-bit Windows.
 
 Cloud models (OpenAI, Anthropic) can be used instead of the local one with your own API key.
 
@@ -84,6 +84,9 @@ Cloud models (OpenAI, Anthropic) can be used instead of the local one with your 
 - Serves other apps: a local REST API and an MCP server, so Claude Desktop, Claude Code, Cursor and other tools can
   use it.
 - Remembers facts and preferences you give it.
+- Works across your computers: one Zazen gives tasks and files to the others on your network and gets the results back
+  ([Several machines](docs/machines.md)).
+- Works from a terminal too: [the `zazen` command](docs/cli.md) on Windows and Linux.
 
 **Weak or not suitable:**
 - **3D games and visual polish.** It can write the code, but it judges what's on screen poorly. In testing, a 3D
@@ -111,6 +114,12 @@ with no administrator rights, and isn't code-signed yet: if Windows says "Window
 versions as a download when one is published. To run the newest code on `main` instead,
 [build from source](docs/BUILD_FROM_SOURCE.md).
 
+On an Ubuntu server, for the current user (see [Zazen on a Linux server](docs/linux-server.md)):
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ChrispyBiscuit/zen-harness/main/packaging/linux/install.sh)
+```
+
 On first run the app checks your hardware and downloads what it needs: the runtime for your graphics card, the
 model file that fits, its image reader and, if you want it, offline Wikipedia. Each download is checked against its
 published checksum.
@@ -131,7 +140,7 @@ backend/     Python app: window (app_web.py), server (web_backend.py, :8765), ag
   plans/       design notes and the roadmap (plans/TODO.md)
 ui/          React + Vite front end; `npm run build` writes into backend/web_dist
 docs/        user documentation (also shown in the app's Help)
-packaging/   installer build (PyInstaller + Inno Setup)
+packaging/   installer build (PyInstaller + Inno Setup); linux/ holds the Ubuntu installer
 ```
 
 Requirements: Windows 10/11 x64, Python 3.13, Node 22, git.

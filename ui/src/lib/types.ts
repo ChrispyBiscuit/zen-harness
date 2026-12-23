@@ -80,6 +80,7 @@ export type Conv = {
   mode?: string
   parent?: string
   task_id?: string
+  machine?: { name: string; ran?: string; model?: string; read_only?: boolean } | null   // its agent works on this paired machine
 }
 
 export type Thread = {
@@ -91,6 +92,8 @@ export type Thread = {
   parent?: string | null
   task_id?: string | null
   mode?: string | null
+  machine?: string | null
+  ran?: string | null                              // the model it ran on there
   snippet: string
   run_started?: number | null
   run_ended?: number | null

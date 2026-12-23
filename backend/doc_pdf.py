@@ -176,7 +176,7 @@ def _browser_pdf(doc, path, footer):
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
                 browser, errors = None, []
-                for opts in ({"channel": "msedge"}, {"channel": "chrome"}, {}):
+                for opts in ({"channel": "msedge"}, {"channel": "chrome"}, {}) if os.name == "nt" else ({}, {"channel": "chrome"}):
                     try:
                         browser = pw.chromium.launch(headless=True, **opts)
                         break
@@ -213,6 +213,8 @@ def _word_pdf(path, markdown, title, theme_name, subtitle):
         import win32com.client
     except ImportError:
         os.remove(tmp)
+        if os.name != "nt":
+            raise PdfError("PDF needs Chromium, which could not be used (zazen doctor); create a docx instead")
         raise PdfError("PDF needs Microsoft Edge or Word and neither could be used; create a docx instead")
     pythoncom.CoInitialize()
     word = None
@@ -240,7 +242,7 @@ def _word_pdf(path, markdown, title, theme_name, subtitle):
 def make_pdf(path, markdown, title=None, theme_name=None, subtitle=None):
     t = dt.theme(theme_name)
     doc, counts, warnings = to_html(markdown, title, subtitle, t)
-    engine = "Edge"
+    engine = "Edge" if os.name == "nt" else "Chromium"
     try:
         _browser_pdf(doc, os.path.abspath(path), _footer(t, title))
     except Exception as e:

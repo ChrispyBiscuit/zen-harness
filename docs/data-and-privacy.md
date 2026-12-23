@@ -9,6 +9,10 @@ when a tool reaches the internet:
   place named without coordinates is looked up on OpenStreetMap's Nominatim (only the place name is sent; answers
   are cached on your PC). With web access off, places are not looked up. Pictures in an answer load from the site
   that hosts them.
+- **Other machines of yours** — only if you turn on Settings → Machines: Zazen announces its name, role and version on
+  your local network. A child tells its paired parent its hardware, load and models, and everything about the tasks that
+  parent gives it. This is encrypted and goes only between your two machines. Off by default; see
+  [Several machines](machines.md).
 - **Cloud models** (OpenAI, Anthropic, …) — if you pick one, your conversation and whatever the agent reads are sent
   to that provider under their terms.
 - **Cloud advisor** (optional, off by default) — asks a cloud model for a second opinion when the local model is

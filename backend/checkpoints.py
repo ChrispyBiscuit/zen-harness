@@ -22,7 +22,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 DEFAULT_EXCLUDES = [".git/", "node_modules/", ".venv/", "venv/", "__pycache__/", "dist/", "build/", ".next/",
                     "target/", "*.pyc", ".zen/checkpoints/"]
 META_PREFIX = "zen-meta: "
-_NO_WINDOW = 0x08000000                                  # CREATE_NO_WINDOW: no console flash from the GUI app
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0                                  # CREATE_NO_WINDOW: no console flash from the GUI app
 _locks = {}                                              # one lock per shadow repo: git's index.lock is not a queue
 _locks_guard = threading.Lock()
 

@@ -12,15 +12,18 @@ SHA-256 GitHub publishes for it.
 """
 import hashlib
 import os
+import platform
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import threading
 import urllib.request
 import zipfile
 
 import paths
+import osproc
 
 BUILD = "b10777-e3de715"
 TAG = "prism-" + BUILD
@@ -42,6 +45,36 @@ ASSETS = {
     "cpu": [(f"llama-prism-{BUILD}-bin-win-cpu-x64.zip", 19530958,
              "cff7eeff19163e6263720618cf98023715b8dac14d0873f5be0918765de323c4")],
 }
+if not osproc.WINDOWS:
+    # Linux: PrismML's own Ubuntu builds of the same release. Its CUDA build needs NVIDIA's runtime and BLAS libraries,
+    # which it doesn't carry (the Windows release has them as a separate zip): NVIDIA's packages on PyPI are the same
+    # files. CUDA 12.4 needs driver 550 or newer. HIP needs AMD's ROCm 7 installed; without it Vulkan is used.
+    _L = f"llama-prism-{BUILD}-bin-"
+    _PYPI = "https://files.pythonhosted.org/packages/"
+    if platform.machine().lower() in ("aarch64", "arm64"):
+        ASSETS = {
+            "vulkan": [(_L + "ubuntu-vulkan-arm64.tar.gz", 28369514,
+                        "5df90f4c5009285b0b45a4760967be83e3da6206b6bb119fc9db1d1c4ad66d1d")],
+            "cpu": [(_L + "ubuntu-arm64.tar.gz", 13882762,
+                     "48a38627651fea3e4e93e8ef114d056b53f26da7549da0db01c63df7cc09a09c")]}
+    else:
+        ASSETS = {
+            "cuda": [(_L + "linux-cuda-12.4-x64.tar.gz", 326799565,
+                      "380eaf66b2140e8022532626041e7bd71600eb4fa434edca1d499b7fc878d46e"),
+                     (_PYPI + "ea/27/1795d86fe88ef397885f2e580ac37628ed058a92ed2c39dc8eac3adf0619/"
+                      "nvidia_cuda_runtime_cu12-12.4.127-py3-none-manylinux2014_x86_64.whl", 883737,
+                      "64403288fa2136ee8e467cdc9c9427e0434110899d07c779f25b5c068934faa5"),
+                     (_PYPI + "ae/71/1c91302526c45ab494c23f61c7a84aa568b8c1f9d196efa5993957faf906/"
+                      "nvidia_cublas_cu12-12.4.5.8-py3-none-manylinux2014_x86_64.whl", 363438805,
+                      "2fc8da60df463fdefa81e323eef2e36489e1c94335b5358bcb38360adf75ac9b")],
+            "hip": [(_L + "ubuntu-rocm-7.2-x64.tar.gz", 155948256,
+                     "228d484650073036bab3cedfe57374d6ad4237c86562c5f5ee7c638b654caf35")],
+            "vulkan": [(_L + "ubuntu-vulkan-x64.tar.gz", 35937247,
+                        "b53d24c9fcf704656045fa62d2d1500d290da49800aa6ec0066f05f3367af498")],
+            "sycl": [(_L + "ubuntu-sycl-fp16-x64.tar.gz", 45150765,
+                      "5d3c78c2965b1f623abaabccf26743e8edde200d68d810bc2b89c40c7b4bcbb0")],
+            "cpu": [(_L + "ubuntu-x64.tar.gz", 17882710,
+                     "3f97b6fbec0065fede2be92f05df531c1050636fc2613e1ba0d975249df19713")]}
 DEVICE_PREFIX = {"cuda": "CUDA", "hip": "ROCm", "vulkan": "Vulkan", "sycl": "SYCL", "cpu": ""}
 _lock = threading.Lock()
 
@@ -53,8 +86,8 @@ def runtime_dir(backend):
 def server_exe(folder):
     """llama-server.exe in a runtime folder (the zips unpack flat or into one subfolder)."""
     for base, _dirs, files in os.walk(folder):
-        if "llama-server.exe" in files:
-            return os.path.join(base, "llama-server.exe")
+        if osproc.LLAMA_SERVER in files:
+            return os.path.join(base, osproc.LLAMA_SERVER)
     return ""
 
 
@@ -88,6 +121,41 @@ def _fetch(url, dest, size, sha, progress, done_before, total):
                            f"download was damaged or changed. Try again.")
 
 
+def _unpack(archive, dest):
+    """Unpack a release archive into dest; never outside it. A .whl (NVIDIA's libraries): only its .so files, which
+    _finish puts beside the server."""
+    if archive.endswith(".tar.gz"):
+        with tarfile.open(archive) as tf:
+            tf.extractall(dest, filter="data")          # refuses absolute paths, "..", and links leaving dest
+        return
+    with zipfile.ZipFile(archive) as zf:
+        names = []
+        for m in zf.infolist():
+            target = os.path.realpath(os.path.join(dest, m.filename))
+            if not target.startswith(os.path.realpath(dest) + os.sep) and target != os.path.realpath(dest):
+                raise RuntimeError(f"{os.path.basename(archive)} has an entry outside its folder: {m.filename}")
+            if not archive.endswith(".whl") or re.search(r"\.so(\.\d+)*$", m.filename):
+                names.append(m)
+        zf.extractall(dest, names)
+
+
+def _finish(backend, dest, exe):
+    """The CUDA libraries go beside the server, where it looks for them."""
+    if backend != "cuda":
+        return
+    home = os.path.dirname(exe)
+    if osproc.WINDOWS:                               # the CUDA DLLs unpack beside the zip root
+        for f in os.listdir(dest):
+            if f.lower().endswith(".dll") and not os.path.exists(os.path.join(home, f)):
+                shutil.copy2(os.path.join(dest, f), home)
+        return
+    nv = os.path.join(dest, "nvidia")
+    for base, _dirs, files in os.walk(nv):
+        for f in files:
+            shutil.move(os.path.join(base, f), os.path.join(home, f))
+    shutil.rmtree(nv, ignore_errors=True)
+
+
 def install(backend, progress=lambda done, total: None):
     """Download and unpack a runtime. Safe to call again: an installed runtime returns at once."""
     if backend not in ASSETS:
@@ -103,22 +171,15 @@ def install(backend, progress=lambda done, total: None):
         tmp = tempfile.mkdtemp(prefix="zazen-rt-")
         try:
             for name, size, sha in ASSETS[backend]:
-                z = os.path.join(tmp, name)
-                _fetch(BASE + name, z, size, sha, progress, done, total)
+                z = os.path.join(tmp, name.rsplit("/", 1)[-1])
+                _fetch(name if name.startswith("https://") else BASE + name, z, size, sha, progress, done, total)
                 done += size
-                with zipfile.ZipFile(z) as zf:
-                    for m in zf.infolist():           # never outside the runtime folder
-                        target = os.path.realpath(os.path.join(dest, m.filename))
-                        if not target.startswith(os.path.realpath(dest) + os.sep) and target != os.path.realpath(dest):
-                            raise RuntimeError(f"{name} has an entry outside its folder: {m.filename}")
-                    zf.extractall(dest)
+                _unpack(z, dest)
+                os.remove(z)
             exe = server_exe(dest)
             if not exe:
-                raise RuntimeError(f"the {backend} runtime unpacked without llama-server.exe")
-            if backend == "cuda":                       # the CUDA DLLs unpack beside the zip root: put them by the exe
-                for f in os.listdir(dest):
-                    if f.lower().endswith(".dll") and not os.path.exists(os.path.join(os.path.dirname(exe), f)):
-                        shutil.copy2(os.path.join(dest, f), os.path.dirname(exe))
+                raise RuntimeError(f"the {backend} runtime unpacked without {osproc.LLAMA_SERVER}")
+            _finish(backend, dest, exe)
             with open(os.path.join(dest, ".ok"), "w") as f:
                 f.write(TAG)
             return os.path.dirname(exe)
@@ -137,6 +198,11 @@ def parse_devices(text):
 _dev_cache = {}
 
 
+def _env(folder):
+    import llama_local
+    return llama_local._server_env(folder)
+
+
 def devices(folder, refresh=False):
     """GPUs a runtime folder's llama-server can use ([] = none, or it failed to load its backend). Cached per folder
     for the app's lifetime (starting the backend to list devices takes a second or two)."""
@@ -147,7 +213,7 @@ def devices(folder, refresh=False):
         return [dict(d) for d in _dev_cache[exe]]
     try:
         out = subprocess.run([exe, "--list-devices"], capture_output=True, text=True, timeout=60,
-                             cwd=os.path.dirname(exe), creationflags=0x08000000)
+                             cwd=os.path.dirname(exe), env=_env(os.path.dirname(exe)), creationflags=osproc.NO_WINDOW)
     except Exception:
         return []
     found = parse_devices((out.stdout or "") + "\n" + (out.stderr or ""))
@@ -178,11 +244,14 @@ def choose(gpu, order, progress=lambda backend, done, total: None, install_missi
     -> (backend, exe_dir, device or None, notes)."""
     notes = []
     for backend, folder in (existing or {}).items():
-        if backend in order[:1] and folder and os.path.isfile(os.path.join(folder, "llama-server.exe")):
+        if backend in order[:1] and folder and os.path.isfile(os.path.join(folder, osproc.LLAMA_SERVER)):
             dev = pick_device(devices(folder), gpu)
             if dev:
                 return backend, folder, dev, notes
     for backend in order:
+        if backend not in ASSETS:
+            notes.append(f"{backend}: no build for this system")
+            continue
         if backend == "cpu":
             if install_missing or installed("cpu"):
                 return "cpu", install("cpu", lambda d, t: progress("cpu", d, t)), None, notes

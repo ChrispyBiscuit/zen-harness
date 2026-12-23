@@ -18,11 +18,13 @@ import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 import paths
-from llama_local import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
+import osproc
+from osproc import bind_to_app as _bind_to_app  # noqa: E402  (child processes close with the app)
 DATA_DIR = paths.data_dir()
 SANDBOX_DIR = paths.data("sandbox")
 RUNNER = os.path.join(SANDBOX_DIR, "runner.mjs")
-CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "LocalAgent", "pyodide_cache")
+CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "LocalAgent", "pyodide_cache") \
+    if os.name == "nt" else paths.data("pyodide_cache")
 WORK_ROOT = os.path.join(DATA_DIR, "agent_sandbox")
 MAX_OUT = 6000                  # characters of output the model sees; the full output goes to a file
 MAX_INPUT_BYTES = 200 * 1024 * 1024
@@ -56,7 +58,7 @@ class Session:
                 "--max-old-space-size=2048", RUNNER, self.work, CACHE_DIR]
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      cwd=SANDBOX_DIR, text=True, encoding="utf-8", bufsize=1,
-                                     creationflags=0x08000000)
+                                     creationflags=osproc.NO_WINDOW, **osproc.group())
         _bind_to_app(self.proc)
         self.lines = queue.Queue()
         self.err = []

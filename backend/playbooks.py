@@ -26,6 +26,7 @@ import re
 import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+import osproc
 import paths
 PLAYBOOKS_DIR = paths.resource("playbooks")
 STATE_PATH = paths.data("playbooks_state.json")
@@ -41,7 +42,7 @@ _cache = {"mtimes": {}, "books": {}}
 # ---------------------------------------------------------------- files
 def _parse(path):
     with open(path, encoding="utf-8") as f:
-        raw = f.read()
+        raw = osproc.for_model(f.read())
     m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", raw, re.S)
     if not m:
         return None

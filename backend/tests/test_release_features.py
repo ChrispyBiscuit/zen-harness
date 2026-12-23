@@ -31,7 +31,8 @@ def test_paths_resolve(monkeypatch, tmp_path):
     assert paths.data_dir() == str(tmp_path / "data") and os.path.isdir(paths.data_dir())
     assert paths.data("x.json") == str(tmp_path / "data" / "x.json")
     assert paths.resolve_model("a.gguf") == str(tmp_path / "models" / "a.gguf")
-    assert paths.resolve_model(r"C:\m\b.gguf") == r"C:\m\b.gguf"
+    full = r"C:\m\b.gguf" if os.name == "nt" else "/m/b.gguf"
+    assert paths.resolve_model(full) == full
     assert paths.resolve_model("") == ""
 
 

@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import osproc
 
 HOME = os.path.join(os.path.expanduser("~"), "searxng")
 URL = os.environ.get("LWS_SEARXNG_URL", "http://127.0.0.1:8888")
@@ -20,8 +21,12 @@ _lock = threading.Lock()
 _proc = {"p": None, "failed_at": 0.0}
 
 
+def _python():
+    return os.path.join(HOME, ".venv", *(("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")))
+
+
 def installed():
-    return os.path.isfile(os.path.join(HOME, ".venv", "Scripts", "python.exe")) and \
+    return os.path.isfile(_python()) and \
         os.path.isfile(os.path.join(HOME, "local_settings.yml"))
 
 
@@ -52,9 +57,9 @@ def ensure(wait=10.0):
         if p is None or p.poll() is not None:
             env = dict(os.environ, SEARXNG_SETTINGS_PATH=os.path.join(HOME, "local_settings.yml"))
             log = open(os.path.join(HOME, "searxng.log"), "w", encoding="utf-8")
-            p = subprocess.Popen([os.path.join(HOME, ".venv", "Scripts", "python.exe"), "-m", "searx.webapp"],
+            p = subprocess.Popen([_python(), "-m", "searx.webapp"],
                                  cwd=HOME, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                 creationflags=0x08000000)              # no console window
+                                 creationflags=osproc.NO_WINDOW)              # no console window
             try:
                 import llama_local
                 llama_local._bind_to_app(p)                         # dies with the app, however it ends

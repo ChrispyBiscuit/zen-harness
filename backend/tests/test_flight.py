@@ -6,6 +6,8 @@ import sys
 import tempfile
 import time
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
@@ -138,6 +140,7 @@ def test_restart_keeps_data():
 '''
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Linux refuses the second bind with a plain error: nothing hidden to show")
 def test_a_second_bind_while_the_first_socket_is_open_is_shown():
     """bonsai9's 80-minute bug: no exception anywhere, a connection just reached the old, unserved socket."""
     out = _run_tests(_project(TEST_RESTART))

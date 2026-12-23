@@ -8,5 +8,8 @@
 6. [Settings reference](settings.md)
 7. [Your data and privacy](data-and-privacy.md) — where files live, what leaves your computer
 8. [Troubleshooting](troubleshooting.md)
+9. [Several machines](machines.md) — link computers: one parent, many children
+10. [The zazen command](cli.md) — everything from a terminal, on Linux and Windows
+11. [Zazen on a Linux server](linux-server.md) — install and use it on Ubuntu without a screen
 
 These pages are also in the app: **Help** (the `?` button in the title bar).
