@@ -85,6 +85,9 @@ class Store:
         if not s["agent"].get("_verify_default_v1"):           # Intensive Fact Verification: off by default since 2026-12-22;
             s["agent"]["verify"] = False                       # every install had the old default saved. A later choice stays
             s["agent"]["_verify_default_v1"] = True
+        if not s["agent"].get("_delegation_default_v1"):       # helper agents are used by default since 2026-12-23
+            s["agent"]["delegation"] = True
+            s["agent"]["_delegation_default_v1"] = True
         s["ui"] = {**DEFAULT_SETTINGS["ui"], **(s.get("ui") or {})}
         if not s["agent"].get("_v2"):                          # one-time upgrade for the new build
             if s["agent"].get("backend") == "llama" and int(s["agent"].get("num_ctx") or 0) < 131072:
@@ -1076,6 +1079,14 @@ class Host:
         """Text for the agent: this machine's and its children's models, speeds and load. Called from an engine thread."""
         import machines
         return machines.for_agent(asyncio.run_coroutine_threadsafe(machines.NET.view(), BUS.loop).result(30))
+
+    def helpers(self):
+        """Paired machines that could take a sub-task right now, one line each. Called from an engine thread."""
+        import machines
+        limit = int(STORE.settings["agent"].get("max_delegates") or 3)
+        if not machines.has_children() or sum(1 for t in self.book.all() if t["status"] == "running") >= limit:
+            return []
+        return asyncio.run_coroutine_threadsafe(machines.NET.free(), BUS.loop).result(10)
 
     def tasks_of(self, parent):
         return self.book.of_parent(parent)

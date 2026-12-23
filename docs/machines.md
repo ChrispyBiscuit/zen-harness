@@ -36,6 +36,11 @@ it work, answer its approvals, stop it, and write again to continue there. You c
 Your agent can do the same: ask it to hand part of a job to a machine and it uses `delegate_task` with that machine. It can
 send files along and copy the results back.
 
+**Helpers are the default.** You don't have to ask. When a child is free, your agent decides for every request which part a
+helper could do faster or better, hands it over at the start, and uses its report in the answer. Quick one-step requests and
+work that only concerns this computer it does alone. If the child is busy or off, it works alone too. A child set to **Ask
+first** still waits for your yes before commands and file changes. Turn this off with **Settings → Agent → Use helper agents**.
+
 **Let Zazen choose.** With two or more children there is **Send a task to any of them**; in a terminal the machine is `auto`.
 It takes a machine that is free, or else the one with the shortest line, and the model running there now. You can ask for the
 fastest measured or the largest model instead (`--prefer fast`, `--prefer large`). If you send pictures, only a model that

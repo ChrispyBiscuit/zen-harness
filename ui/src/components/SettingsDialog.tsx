@@ -327,7 +327,7 @@ export function SettingsDialog() {
                   label="Test Mode (experimental)"
                   hint="Keep a durable action journal and show a small, evidence-linked current-state view with recent actions and the next step. Works with either compaction setting." />
                 <Toggle checked={a.delegation !== false} onChange={(v) => setA({ delegation: v })}
-                  label="Allow sub-tasks" hint="The agent may hand independent parts of a task to background threads (shown in the Tasks panel)." />
+                  label="Use helper agents" hint="The agent hands parts of a task to helpers. With paired machines it does so by default whenever one is free and could speed the work up or improve it." />
                 <Toggle checked={!!a.advisor?.enabled} onChange={(v) => setA({ advisor: { model: "gpt-6.1-sol", ...a.advisor, enabled: v } })}
                   label="Ask a cloud advisor when stuck"
                   hint={openai ? "Sends a summary of the chat to an OpenAI model; you approve each request." : "Needs an OpenAI key (openai_key.txt)."} />

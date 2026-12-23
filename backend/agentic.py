@@ -226,7 +226,8 @@ short sentence and no tool call (e.g. "1.2 done: wrote summary.md"): the planner
 # research tools that wait until the fan-out workers have been started (when fan-out is due for the task)
 FAN_GATE_TOOLS = {"web_search", "web_fetch", "browser_open", "read_document", "search_documents", "search_text"}
 # basic path: bookkeeping calls that do not count against its tool-call budget
-BASIC_FREE_TOOLS = {"go_extensive", "update_tracker", "available_tools", "read_guide", "memory_save", "playbook_note"}
+BASIC_FREE_TOOLS = {"go_extensive", "update_tracker", "available_tools", "read_guide", "memory_save", "playbook_note", "delegate_task", "wait_task",
+                    "task_status", "fetch_task_file"}
 # read-only tools that may run at the same time when the model puts several in one step (own ctx copy each)
 PARALLEL_SAFE = {"encyclopedia", "web_search", "web_fetch", "read_file", "read_document", "list_dir", "find_files", "search_text",
                  "trace_symbol", "code_graph", "search_documents", "calculate", "memory_search", "query_data"}
@@ -1434,6 +1435,22 @@ GET_TOOLS = {"type": "function", "function": {
                                       "pages just read; none: conversation, opinions, code and work that is tested"}},
         "required": ["why", "size", "depth", "plan", "think", "goal", "title", "fact_check", "workspace"]}}}
 
+# With a free helper machine, the same call also decides what the helper takes. Using one is the default: the field is
+# required, and "none" needs a reason in the request itself.
+HELPER_FIELD = {"type": "string", "description":
+                "A helper agent on another machine is free: {who}. By default, use it. Name in one line the part it can do while you "
+                "work (research a sub-question, check or test something, draft a section, a second approach, an independent "
+                "check of the result). It has its own tools and web access, and sees only files that are sent to it. 'none' only when no part could "
+                "plausibly be done faster or better with help: a single quick step, or work that must happen on this PC"}
+HELPER_RULE = ("\n- Helper agents: other machines are paired with this one. Whenever a helper could plausibly speed the work up or improve "
+               "it, use one: call delegate_task with machine='auto' early, before doing that part yourself, then keep working on "
+               "your own part. It can't see this chat or this PC: put everything it needs in 'task' and list the files it needs in "
+               "'files'. Get its report with wait_task before your final answer, check it, and say which machine helped. Work with "
+               "no such part (one quick step, only about this PC) you do alone. If a helper fails or is too slow, do its part "
+               "yourself. Without 'machine' a sub-task runs on this PC and competes with you for its graphics card.")
+HELPER_TOOLS = {"delegate_task", "wait_task", "task_status", "fetch_task_file"}
+HELPER_FREE = HELPER_TOOLS | {"list_machines", "update_tracker", "ask_user", "available_tools", "read_guide", "go_extensive"}
+
 # The basic path: a mid-size prompt (~3-4k tokens with its tools instead of ~12k) — the lean identity plus only the
 # rules a short tool task needs. The extensive path loads the full harness (SYSTEM + every tool).
 BASIC_TOOLS = ["encyclopedia", "web_search", "web_fetch", "browser_open", "browser_read", "browser_click", "browser_type",
@@ -2502,7 +2519,7 @@ class AgentEngine:
             return None                                   # (Ollama backend: no raw tool hook — full harness)
         # the lean pass has the calculator too: exact arithmetic without loading the harness. Its calls run here;
         # the answer is then checked like any final answer (wrong equations, figures worked out in the head).
-        raw = [GET_TOOLS] + ([LEAN_CALC] if self.reg is not None and "calculate" in self.reg.by_name else [])
+        raw = [self._triage_tool()] + ([LEAN_CALC] if self.reg is not None and "calculate" in self.reg.by_name else [])
         lean_tools = {"calculate"}
         try:
             import encyclopedia
@@ -2631,6 +2648,7 @@ class AgentEngine:
                 if repair_sent and self._check_level == "full":
                     self._check_level = "light"       # the repair already targets the flagged details
                 self._last_check_level = self._check_level      # "continue" turns keep the task's level
+                self._helper_part = self._helper_choice(a.get("helper"))
                 if a.get("goal") and self.cfg.get("interpret_first", False):    # the "understand the request" setting
                     self._apply_interpretation(a, getattr(self, "_lean_t0", None))
             except (ValueError, KeyError, IndexError, AttributeError):
@@ -2755,6 +2773,8 @@ class AgentEngine:
             extra += ("\n- Code: code_graph shows how code connects in one call — action='explain' name='Class.method' "
                       "(definition, callers, callees), 'callers', 'callees', 'path' (name to name2), 'impact'. Then "
                       "read_file(path, symbol=...) shows the function itself.")
+        if self._helper_tools():
+            extra += HELPER_RULE
         if mem:
             extra += "\n\nWhat you know about the user (saved memory):\n" + mem
         if custom:
@@ -2768,7 +2788,67 @@ class AgentEngine:
     def _basic_tools(self):
         """The basic path's tools; on code work also code_graph (a question about how code works answered on the basic
         path never had it: 0 calls in the code_graph A/B). Decided at turn start, so the list stays fixed."""
-        return BASIC_TOOLS + (["code_graph"] if getattr(self, "_code_work", False) else [])
+        return (BASIC_TOOLS + (["code_graph"] if getattr(self, "_code_work", False) else [])
+                + (sorted(self._helper_tools()) if self.reg is not None else []))
+
+    # ---- helper agents on paired machines: used by default (the user's rule, 2026-12-23)
+    def _helper_tools(self):
+        """Offered from the first step when this machine has children, reachable or not: the tool list stays fixed."""
+        if self.reg is None or "delegate_task" not in self.reg.by_name or not at._has_machines(self.ctx):
+            return set()
+        return HELPER_TOOLS & set(self.reg.by_name)
+
+    def _find_helpers(self):
+        """Once per message: the paired machines free to help now. Without one nothing is asked for or insisted on."""
+        self._helpers, self._helper_part, self._helper_refusals, self._helper_seen = [], "", 0, 0
+        if not self._helper_tools() or self._role not in ("main", None, ""):
+            return
+        try:
+            self._helpers = list(self.ctx.host.helpers())
+        except Exception as e:                    # the network is never a reason to fail a message
+            _log({"helpers_error": repr(e)[:200], "conv": self.ctx.conv_id})
+
+    def _triage_tool(self):
+        if not self._helpers:
+            return GET_TOOLS
+        tool = copy.deepcopy(GET_TOOLS)
+        p = tool["function"]["parameters"]
+        p["properties"]["helper"] = dict(HELPER_FIELD, description=HELPER_FIELD["description"].replace("{who}", "; ".join(self._helpers)))
+        p["required"] = p["required"] + ["helper"]
+        return tool
+
+    def _helper_choice(self, said):
+        said = " ".join(str(said or "").split())
+        part = "" if not self._helpers or re.match(r"(none|no|nothing|n/?a|null|false|not)\b", said, re.I) else said[:400]
+        if self._helpers:
+            _log({"helper": part or "none", "said": said[:200], "free": self._helpers, "conv": self.ctx.conv_id})
+        return part
+
+    def _note_helper(self):
+        """The part chosen for the helper goes with the message, so the agent hands it over with a full brief."""
+        if not self._helper_part:
+            return
+        m = self._turn_user_msg
+        note = (f"\n\n{REMINDER_TAG}\nA helper machine is free ({'; '.join(self._helpers)}). Its part: {self._helper_part}\nStart it with "
+                "delegate_task(machine='auto', task=<the full brief>, files=[…]) now, or right after one look at what the brief "
+                "needs. Then do your own part; wait_task before the final answer.\n</system-reminder>")
+        if isinstance(m.get("content"), list):
+            m["content"][0]["text"] += note
+        else:
+            m["content"] = (m.get("content") or "") + note
+        self.emit("status", text="Using a helper: " + self._helper_part[:80])
+
+    def _helper_gate(self, name):
+        """True once, when the agent goes on alone with a part set aside for a helper. Two calls first: a brief often
+        needs a look at the files."""
+        if (not getattr(self, "_helper_part", "") or self.turn.get("delegated") or name in HELPER_FREE
+                or self._helper_refusals):
+            return False
+        self._helper_seen += 1
+        if self._helper_seen <= 2:
+            return False
+        self._helper_refusals = 1
+        return True
 
     def _basic_budget(self):
         return max(2, int(self.cfg.get("basic_calls") or 6))
@@ -3018,6 +3098,8 @@ class AgentEngine:
                 extra += ("\n- Delegation: delegate_task starts a background agent thread for an independent "
                           "sub-task (full instructions required, it cannot see this chat); wait_task gets its "
                           "report. Use it for parallel research or separate work streams.")
+                if self._helper_tools():
+                    extra += HELPER_RULE
             if "gather" in names:
                 extra += ("\n- Fan-out: if work can be parallelized, it should be. For any task that needs looking "
                           "things up or reading, start with gather: give each of the {nw} helper agents one objective (a "
@@ -4422,6 +4504,7 @@ class AgentEngine:
         self._gather_job = None          # fan-out workers running in the background while the main model works
         self._gather_nudges = 0          # times it was sent back to keep working while the workers run
         self._fan_due, self._fan_gate_refusals = False, 0    # fan-out expected before its own research
+        self._helpers, self._helper_part, self._helper_refusals, self._helper_seen = [], "", 0, 0
         self._last_tracker_args = None
         self._fetch_sizes = {}
         self._checkin_ignored = 0
@@ -4479,6 +4562,7 @@ class AgentEngine:
             self.ctx.may_ask = (not self.ctx.is_subagent and self._role in ("main", None, "") and not any(
                 m.get("role") == "tool" and m.get("name") == "ask_user" for m in self.history[-6:-1]))
             self._ensure_workspace(user_text)     # this chat's own folder (named now, made on first use)
+            self._find_helpers()
             if not self.ctx.is_subagent and self._role in ("main", None, "") and not self.should_stop():
                 self._supplement(user_text)       # every message: search Wikipedia and the web for background first
                 self._note_gone_processes()
@@ -4532,6 +4616,7 @@ class AgentEngine:
             # once per folder: only an empty one); everything else is evidence mode
             self.ctx.project_build = self._project_build(fresh=not (continuing or resuming or forced_deep))
             self._decide_turn_tools()
+            self._note_helper()
             need, decided = False, False
             if self._effort:
                 # the agent judged the effort itself (guideline in the lean prompt): plan size and thinking per step.
@@ -5212,7 +5297,7 @@ class AgentEngine:
             # a late load changes the tool list (a full re-read on a hybrid model): logged, so the always-on core
             # can be tuned from what runs actually reach for (plans/tool-loading-v2.md)
             _log({"late_tool_load": name, "step": self.turn.get("steps"), "conv": self.ctx.conv_id})
-        if self._basic and name in ("gather", "wait_for_workers", "delegate_task", "wait_task"):
+        if self._basic and name in ("gather", "wait_for_workers", "delegate_task", "wait_task") and name not in self._basic_tools():
             basic_block = (f"{name} did not run: this is the basic path (no parallel workers). Do it with your own tools "
                            f"— several independent lookups can go in one step — or call go_extensive if the task "
                            f"really needs workers.")
@@ -5235,6 +5320,10 @@ class AgentEngine:
             ok, text = False, basic_block
         elif repeat:
             ok, text = False, repeat
+        elif self._helper_gate(name):
+            ok, text = False, (f"{name} did not run yet: a helper machine is free, and this part was set aside for it: {self._helper_part}\n"
+                               f"Start it now with delegate_task(machine='auto', task=<the full brief>, files=[…]), then repeat this "
+                               f"{name} call. If a helper really can't add anything here, just repeat the call.")
         elif fan_gate:
             # the task needs lookups and workers are available: they start first (the rule — if it can be
             # parallelized, it should be). At most twice, so a model that can't comply is never stuck.
@@ -5376,6 +5465,8 @@ class AgentEngine:
               "conv": self.ctx.conv_id})
         refused = (" did not run" in text[:200] or text.startswith(("Not run again", "Not saved"))
                    or "user denied" in text[:120].lower())
+        if ok and name == "delegate_task":
+            self.turn["delegated"] = self.turn.get("delegated", 0) + 1
         if action_id:
             try:
                 import execution_memory as em
@@ -6319,6 +6410,7 @@ class AgentEngine:
                 # only once a workbook is open (15 calls in 5,201; ~840 tokens a step otherwise); problem_plan loads
                 # on its first call like any other tool
                 core |= {"problem_plan", "problem_experiment", "problem_record", "problem_status"} & set(self.reg.by_name)
+            core |= self._helper_tools()
             # User-provided connectors stay available without an activation ceremony.
             for group, _brief, names in at.tool_groups(self.reg):
                 if group.startswith("mcp:"):
@@ -6330,7 +6422,7 @@ class AgentEngine:
             grouped |= set(ns)
             if g in self.CORE_GROUPS or g.startswith("mcp:"):        # the user's own MCP tools always stay
                 core |= set(ns)
-        out = core | {n for n in self.reg.by_name if n not in grouped}
+        out = core | {n for n in self.reg.by_name if n not in grouped} | self._helper_tools()
         if getattr(self, "_build_profile", False):
             out -= self.BUILD_SKIP
         return out

@@ -552,6 +552,21 @@ class Network:
         log(f"removed child '{c['name']}'")
         return c["name"], told
 
+    async def free(self, timeout=3):
+        """The children that would start a job at once, for the agent: ["alpha: qwen4-35b, 22 tok/s, ..."]. Asked at the start of a message, so a
+        machine that is off costs no more than `timeout`."""
+        async def one(child):
+            try:
+                s = clean_report(await asyncio.wait_for(self.call(child, "GET", "/node/status", timeout=timeout), timeout + 1))
+            except (NetError, TimeoutError):
+                return None
+            m = next((m for m in s.get("models") or [] if m.get("current")), None)
+            if s.get("busy") or s.get("paused") or s.get("queued") or not m:
+                return None
+            tps = (m.get("speed") or {}).get("output_tok_s")
+            return f"{child['name']}: {os.path.basename(m['name'])}" + (f", {tps:g} tok/s" if tps else "") + (", reads images" if m.get("vision") else "")
+        return [r for r in await asyncio.gather(*(one(c) for c in load()["children"])) if r]
+
     async def view(self):
         """Everything the Machines panel and `zazen machines` show."""
         st = load()

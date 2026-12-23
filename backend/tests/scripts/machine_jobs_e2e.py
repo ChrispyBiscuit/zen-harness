@@ -68,7 +68,10 @@ class Stub:
         if "FILEOVER" in text:
             src = os.path.join(self.ctx.workspace, "in.txt")
             open(src, "w").write("pelican")
-            i = self.host.delegate("READ MAKE", "far", "", self.conv_id, machine="auto", prefer="large", files=[src])
+            free = self.host.helpers()
+            i = self.host.delegate("READ MAKE COUNT 30 ", "far", "", self.conv_id, machine="auto", prefer="large", files=[src])
+            time.sleep(0.8)
+            assert len(free) == 1 and free[0].startswith("worker: ") and self.host.helpers() == [], (free, self.host.helpers())
             r = self.host.wait(i["id"], 30)
             far = [x for x in r["result"].splitlines() if x.endswith("made.txt")][0]
             dest = os.path.join(self.ctx.workspace, "back.txt")
