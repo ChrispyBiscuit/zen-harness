@@ -280,9 +280,11 @@ def _safe_segment(t):
 
 # ------------------------------------------------------------------------------------------------ text for the model
 def os_name():
-    """'Ubuntu 24.04.3', from os-release."""
+    """'Windows 11', or 'Ubuntu 24.04.3' from os-release."""
+    import platform
+    if WINDOWS:
+        return "Windows 11" if sys.getwindowsversion().build >= 22000 else "Windows 10"   # 11 still calls itself 10
     try:
-        import platform
         return platform.freedesktop_os_release().get("PRETTY_NAME", "").removesuffix(" LTS") or "Linux"
     except (OSError, AttributeError):
         return "Linux"

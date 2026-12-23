@@ -105,3 +105,10 @@ def test_file_names_from_other_machines(raw):
     from machine_files import safe_name
     n = safe_name(raw)
     assert n and len(n) <= 121 and not re.search(r'[<>:"/\\|?*\x00-\x1f]', n) and n.strip(". ") == n and n.lower().split(".")[0] != "con"
+
+
+def test_the_system_is_named_right():
+    import os
+
+    import osproc
+    assert osproc.os_name().startswith("Windows 1") if os.name == "nt" else "Windows" not in osproc.os_name()
